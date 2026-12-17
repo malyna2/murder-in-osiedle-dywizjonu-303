@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
@@ -26,7 +26,7 @@ const http = createServer(async (req, res) => {
     let rel = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
     if (rel === '' || rel.endsWith('/')) rel += 'index.html';
     const file = resolve(PUBLIC, rel);
-    if (!file.startsWith(PUBLIC + '/') && file !== PUBLIC) { res.writeHead(403).end('Forbidden'); return; }
+    if (!file.startsWith(PUBLIC + sep) && file !== PUBLIC) { res.writeHead(403).end('Forbidden'); return; }
     const st = await stat(file);
     if (!st.isFile()) throw new Error('nf');
     res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });

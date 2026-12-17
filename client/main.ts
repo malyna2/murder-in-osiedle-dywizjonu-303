@@ -132,6 +132,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- canvas sizing and main loop ----------
 function resize(): void {
+  // whole picture (narrow world strip plus the black UI bars) scaled by an integer factor
   const s = Math.max(1, Math.floor(Math.min(innerWidth / VIEW_W, innerHeight / VIEW_H)));
   canvas.width = VIEW_W * s; canvas.height = VIEW_H * s;
   canvas.style.width = `${VIEW_W * s}px`; canvas.style.height = `${VIEW_H * s}px`;

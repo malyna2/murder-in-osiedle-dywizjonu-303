@@ -1,152 +1,224 @@
 import {
-  CAR_W, CORE_HP, CORE_HW, CORRIDOR_W, DOOR_HW, DOOR_XS, ELEV_CLOSE_TIME, ELEV_OPEN_TIME, FLOORS, GROUND_Y, ITEM_NAMES, MAX_HP, PLATE_H, PLATE_HP,
-  PLATE_W, PLAYER_COLORS, ROOM_EXIT_X, ROOM_W, SETS, SHAFT_W, VIEW_H, VIEW_W, WEAPONS, parseSetPiece,
+  AMMO_MAX, BOT_BAR, CAR_W, CORE_HP, CORE_HW, CORRIDOR_W, DOOR_HW, DOOR_XS, ELEV_CLOSE_TIME, ELEV_OPEN_TIME, FURN_DEF, GROUND_Y, ITEM_MAX,
+  MAX_FORT, MAX_HP, PLAYER_COLORS, ROOM_DOOR_HW, ROOM_DOOR_X, ROOM_W, SETS, SHAFT_W, STAM_MAX, TOP_BAR, VIEW_H, VIEW_W, WEAPONS, WORLD_H,
+  parseSetPiece,
 } from '../shared/constants.ts';
 import type { SetId, WeaponId } from '../shared/constants.ts';
-import type { BulletView, PetView, PlayerView, Snapshot } from '../shared/protocol.ts';
+import type { BulletView, ItemView, PetView, PlayerView, Snapshot } from '../shared/protocol.ts';
 import { Fx } from './fx.ts';
 import { sprites } from './sprites.ts';
+import { wtext } from './text.ts';
 
-export interface DrawPlayer extends PlayerView { name: string; color: number; swingT: number; hurtT: number }
+export interface DrawPlayer extends PlayerView { name: string; color: number; swingT: number; hurtT: number; moving?: boolean }
 export interface Frame {
-  snap: Snapshot; players: DrawPlayer[]; pets: PetView[]; bullets: BulletView[];
+  snap: Snapshot; players: DrawPlayer[]; pets: PetView[]; bullets: BulletView[]; items: ItemView[];
   meId: number; camX: number; time: number; fx: Fx; roster: Map<number, { name: string; color: number; floor: number }>;
-  hint: string; banner: string;
+  hint: string; banner: string; floors: number; elevPos: number;
 }
 
+/** Textures are pre-rendered at TEX x the logical resolution; sprites are drawn at 1/TEX of their pixel size. */
+const TEX = 2;
 const WALL = ['#3d5a45', '#4a4f7a', '#6a4a52', '#4a6a6a', '#6a5a3a'];
-const txt = (c: CanvasRenderingContext2D, s: string, x: number, y: number, color = '#fff', align: CanvasTextAlign = 'left', size = 8): void => {
-  c.font = `bold ${size}px monospace`; c.textAlign = align; c.textBaseline = 'alphabetic';
-  c.fillStyle = '#000'; c.fillText(s, x + 1, y + 1);
-  c.fillStyle = color; c.fillText(s, x, y);
-};
+const q2 = (v: number): number => Math.round(v * 2) / 2; // snap to half a unit = one texture pixel
 
 function mkCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  const c = cv.getContext('2d')!; c.imageSmoothingEnabled = false; return [cv, c];
+  const cv = document.createElement('canvas'); cv.width = w * TEX; cv.height = h * TEX;
+  const c = cv.getContext('2d')!; c.imageSmoothingEnabled = false; c.scale(TEX, TEX); return [cv, c];
 }
 
-// ---------- pre-rendered backgrounds ----------
+const rect = (c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, col: string): void => { c.fillStyle = col; c.fillRect(x, y, w, h); };
+const vgrad = (c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, top: string, bot: string, steps = 12): void => {
+  const t = parseInt(top.slice(1), 16); const b = parseInt(bot.slice(1), 16);
+  for (let i = 0; i < steps; i++) {
+    const k = i / (steps - 1);
+    const mix = (s: number): number => Math.round(((t >> s) & 255) * (1 - k) + ((b >> s) & 255) * k);
+    rect(c, x, y + (h * i) / steps, w, h / steps + 0.5, `rgb(${mix(16)},${mix(8)},${mix(0)})`);
+  }
+};
+
+// ---------- pre-rendered backgrounds (2x texture resolution) ----------
 let corridorBg: HTMLCanvasElement | null = null;
+let roofBg: HTMLCanvasElement | null = null;
 const roomBg: HTMLCanvasElement[] = [];
 
 function wallpaper(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, base: string, dot: string): void {
-  c.fillStyle = base; c.fillRect(x, y, w, h);
+  rect(c, x, y, w, h, base);
   c.fillStyle = dot;
-  for (let yy = y + 4; yy < y + h; yy += 8) for (let xx = x + ((yy / 8) % 2 ? 2 : 6); xx < x + w; xx += 8) c.fillRect(xx, yy, 1, 1);
+  for (let yy = y + 2; yy < y + h; yy += 6) for (let xx = x + ((Math.round(yy / 6) % 2) ? 1.5 : 4.5); xx < x + w; xx += 6) { c.fillRect(xx, yy, 1, 0.5); c.fillRect(xx + 0.5, yy - 0.5, 0.5, 1.5); }
 }
 
 function garland(c: CanvasRenderingContext2D, x0: number, x1: number, y: number): void {
   const cols = ['#e8453c', '#f0c030', '#3c8de8', '#4cc24f'];
-  for (let x = x0; x < x1; x++) {
-    const yy = y + Math.round(Math.sin((x - x0) / 8) * 2 + 2);
-    c.fillStyle = '#1f5a2c'; c.fillRect(x, yy, 1, 2);
-    if ((x - x0) % 12 === 0) { c.fillStyle = cols[((x - x0) / 12) % 4 | 0]; c.fillRect(x, yy + 2, 2, 2); }
+  for (let x = x0; x < x1; x += 0.5) {
+    const yy = y + Math.sin((x - x0) / 8) * 2 + 2;
+    rect(c, x, yy, 0.5, 1.5, '#1f5a2c'); rect(c, x, yy + 1, 0.5, 0.5, '#2f7a3c');
+    if (Math.round((x - x0) * 2) % 24 === 0) { rect(c, x, yy + 1.5, 1.5, 1.5, cols[(((x - x0) / 12) | 0) % 4]); rect(c, x, yy + 1.5, 0.5, 0.5, '#ffffff88'); }
   }
+}
+
+function snowFlakes(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, n: number): void {
+  for (let i = 0; i < n; i++) rect(c, x + ((i * 37) % w), y + ((i * 17) % h), 0.5, 0.5, '#ffffffcc');
+}
+
+function door(c: CanvasRenderingContext2D, dx: number, w: number, hh: number, num: string | null): void {
+  const top = GROUND_Y - hh;
+  rect(c, dx - w - 2, top - 2, w * 2 + 4, hh + 2, '#241509');
+  rect(c, dx - w - 1, top - 1, w * 2 + 2, hh + 1, '#4a2c16');
+  vgrad(c, dx - w, top, w * 2, hh, '#8a5630', '#6a4020', 8);
+  // panels with bevel
+  const pw = w - 3;
+  for (const px of [dx - w + 2, dx + 1]) for (const [py, ph] of [[top + 4, hh * 0.4], [top + hh * 0.5, hh * 0.44]] as const) {
+    rect(c, px, py, pw, ph, '#5a3419'); rect(c, px + 0.5, py + 0.5, pw - 1, ph - 1, '#744622'); rect(c, px + 0.5, py + 0.5, pw - 1, 0.5, '#9a6638');
+  }
+  rect(c, dx + w - 5, GROUND_Y - hh * 0.5, 2.5, 2.5, '#e0b84a'); rect(c, dx + w - 5, GROUND_Y - hh * 0.5, 1, 1, '#fff2a0');
+  if (num) {
+    rect(c, dx - 8, top - 9, 16, 7, '#c8c8c8'); rect(c, dx - 7.5, top - 8.5, 15, 6, '#e8e8e8');
+  }
+  // wreath
+  const wy = top + hh * 0.18;
+  for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; rect(c, dx + Math.cos(a) * 4 - 0.5, wy + Math.sin(a) * 4 - 0.5, 1.5, 1.5, i % 2 ? '#1f6a2c' : '#2a8a3a'); }
+  rect(c, dx - 1.5, wy + 3.5, 3, 2, '#e8453c');
 }
 
 function getCorridorBg(): HTMLCanvasElement {
   if (corridorBg) return corridorBg;
-  const [cv, c] = mkCanvas(CORRIDOR_W, VIEW_H);
-  c.fillStyle = '#20243a'; c.fillRect(0, 0, CORRIDOR_W, VIEW_H);
-  wallpaper(c, 0, 0, CORRIDOR_W, GROUND_Y - 22, '#3d5a45', '#4a6a52');
-  c.fillStyle = '#2d4434'; c.fillRect(0, GROUND_Y - 22, CORRIDOR_W, 22);
-  c.fillStyle = '#243629'; c.fillRect(0, GROUND_Y - 22, CORRIDOR_W, 1);
-  // floor
-  c.fillStyle = '#6b4a35'; c.fillRect(0, GROUND_Y, CORRIDOR_W, VIEW_H - GROUND_Y);
-  c.fillStyle = '#5a3d2b';
-  for (let x = 0; x < CORRIDOR_W; x += 24) c.fillRect(x, GROUND_Y, 1, VIEW_H - GROUND_Y);
-  c.fillRect(0, GROUND_Y + 12, CORRIDOR_W, 1);
-  c.fillStyle = '#8a6448'; c.fillRect(0, GROUND_Y, CORRIDOR_W, 1);
+  const [cv, c] = mkCanvas(CORRIDOR_W, WORLD_H);
+  rect(c, 0, 0, CORRIDOR_W, WORLD_H, '#20243a');
+  wallpaper(c, 0, 0, CORRIDOR_W, GROUND_Y - 22, '#3d5a45', '#4f7358');
+  // wainscot
+  vgrad(c, 0, GROUND_Y - 22, CORRIDOR_W, 22, '#34503c', '#27402e', 6);
+  rect(c, 0, GROUND_Y - 22, CORRIDOR_W, 1, '#1d2e22'); rect(c, 0, GROUND_Y - 21, CORRIDOR_W, 0.5, '#5a7a62');
+  for (let x = 8; x < CORRIDOR_W; x += 24) { rect(c, x, GROUND_Y - 18, 16, 13, '#2c4633'); rect(c, x + 0.5, GROUND_Y - 17.5, 15, 0.5, '#3f6048'); rect(c, x + 0.5, GROUND_Y - 6, 15, 0.5, '#1d2e22'); }
+  // floor: tiles
+  rect(c, 0, GROUND_Y, CORRIDOR_W, WORLD_H - GROUND_Y, '#6b4a35');
+  for (let x = 0; x < CORRIDOR_W; x += 20) for (let y = GROUND_Y; y < WORLD_H; y += 10) {
+    const alt = ((x / 20 + (y - GROUND_Y) / 10) | 0) % 2;
+    rect(c, x, y, 20, 10, alt ? '#6b4a35' : '#745038'); rect(c, x, y, 20, 0.5, '#8a6448'); rect(c, x, y, 0.5, 10, '#5a3d2b');
+  }
+  rect(c, 0, GROUND_Y, CORRIDOR_W, 1, '#9a7452'); rect(c, 0, GROUND_Y - 1, CORRIDOR_W, 1, '#2a1c12');
+  // runner carpet
+  rect(c, SHAFT_W + 6, GROUND_Y + 3, CORRIDOR_W - SHAFT_W - 12, 7, '#7a2a30'); rect(c, SHAFT_W + 6, GROUND_Y + 3, CORRIDOR_W - SHAFT_W - 12, 0.5, '#a04048');
+  for (let x = SHAFT_W + 10; x < CORRIDOR_W - 10; x += 8) rect(c, x, GROUND_Y + 6, 3, 0.5, '#d8b060');
   garland(c, SHAFT_W + 4, CORRIDOR_W, 6);
-  // ceiling lamps
-  for (let x = 130; x < CORRIDOR_W; x += 260) { c.fillStyle = '#f5d96b'; c.fillRect(x, 14, 22, 3); c.fillStyle = '#fff4b0'; c.fillRect(x + 3, 14, 16, 1); }
-  // room doors
-  DOOR_XS.forEach((dx) => {
-    c.fillStyle = '#2a1a10'; c.fillRect(dx - DOOR_HW - 2, GROUND_Y - 58, DOOR_HW * 2 + 4, 58);
-    c.fillStyle = '#7a4a2a'; c.fillRect(dx - DOOR_HW, GROUND_Y - 56, DOOR_HW * 2, 56);
-    c.fillStyle = '#6a3d20'; c.fillRect(dx - DOOR_HW + 3, GROUND_Y - 51, DOOR_HW - 5, 20); c.fillRect(dx + 2, GROUND_Y - 51, DOOR_HW - 5, 20);
-    c.fillRect(dx - DOOR_HW + 3, GROUND_Y - 27, DOOR_HW - 5, 22); c.fillRect(dx + 2, GROUND_Y - 27, DOOR_HW - 5, 22);
-    c.fillStyle = '#e0b84a'; c.fillRect(dx + DOOR_HW - 5, GROUND_Y - 28, 2, 2);
-    c.fillStyle = '#c8c8c8'; c.fillRect(dx - 8, GROUND_Y - 68, 16, 7);
-    // wreath
-    c.fillStyle = '#1f6a2c'; c.fillRect(dx - 4, GROUND_Y - 48, 8, 8); c.fillStyle = '#3d5a45'; c.fillRect(dx - 2, GROUND_Y - 46, 4, 4);
-    c.fillStyle = '#e8453c'; c.fillRect(dx - 1, GROUND_Y - 41, 2, 2);
-  });
+  // ceiling lamps with glow
+  for (let x = 130; x < CORRIDOR_W; x += 260) {
+    rect(c, x - 1, 0, 0.5, 14, '#14161f'); rect(c, x + 21, 0, 0.5, 14, '#14161f');
+    rect(c, x, 14, 22, 3, '#c8aa4a'); rect(c, x + 1, 14.5, 20, 2, '#f5d96b'); rect(c, x + 3, 14.5, 16, 1, '#fff4b0');
+    c.fillStyle = 'rgba(255,230,140,0.06)'; c.fillRect(x - 20, 17, 62, 30);
+  }
+  // posters between the doors
+  for (let i = 0; i < DOOR_XS.length - 1; i++) {
+    const px = (DOOR_XS[i] + DOOR_XS[i + 1]) / 2 - 11;
+    rect(c, px, 30, 22, 28, '#1a1410'); rect(c, px + 1, 31, 20, 26, ['#e8d8a0', '#a8c8e8', '#e8b8b8', '#b8e0b8'][i % 4]);
+    rect(c, px + 4, 35, 14, 9, ['#c8202a', '#2a5a9a', '#2a8a3a', '#c8a030'][i % 4]); rect(c, px + 4, 48, 14, 1, '#3a3a3a'); rect(c, px + 4, 51, 9, 1, '#3a3a3a');
+  }
+  DOOR_XS.forEach((dx) => door(c, dx, DOOR_HW, 58, 'n'));
   // shaft frame
-  c.fillStyle = '#14161f'; c.fillRect(0, 0, SHAFT_W, GROUND_Y);
-  c.fillStyle = '#2b2f40'; c.fillRect(SHAFT_W - 2, 0, 2, GROUND_Y);
-  for (let y = 4; y < GROUND_Y; y += 10) { c.fillStyle = '#3a3f55'; c.fillRect(2, y, 2, 2); c.fillRect(SHAFT_W - 6, y, 2, 2); }
+  rect(c, 0, 0, SHAFT_W, GROUND_Y, '#14161f');
+  rect(c, SHAFT_W - 2, 0, 2, GROUND_Y, '#2b2f40'); rect(c, SHAFT_W - 2, 0, 0.5, GROUND_Y, '#4a5068');
+  for (let y = 4; y < GROUND_Y; y += 10) { rect(c, 2, y, 2, 2, '#3a3f55'); rect(c, SHAFT_W - 6, y, 2, 2, '#3a3f55'); rect(c, 2, y, 2, 0.5, '#5a6078'); }
   corridorBg = cv;
+  return cv;
+}
+
+function getRoofBg(): HTMLCanvasElement {
+  if (roofBg) return roofBg;
+  const [cv, c] = mkCanvas(CORRIDOR_W, WORLD_H);
+  vgrad(c, 0, 0, CORRIDOR_W, GROUND_Y, '#070a1c', '#27365f', 16);
+  for (let i = 0; i < 260; i++) { const x = (i * 97) % CORRIDOR_W; const y = (i * 53) % 70; rect(c, x, y, i % 5 === 0 ? 1 : 0.5, i % 5 === 0 ? 1 : 0.5, i % 3 ? '#ffffffaa' : '#ffe9a0'); }
+  // moon
+  c.fillStyle = '#f4f0d8'; c.beginPath(); c.arc(900, 26, 9, 0, 7); c.fill(); c.fillStyle = '#0d1230'; c.beginPath(); c.arc(904, 24, 8, 0, 7); c.fill();
+  // far skyline
+  for (let x = 60; x < CORRIDOR_W; x += 46) { const h = 14 + ((x * 7) % 30); rect(c, x, GROUND_Y - 6 - h, 30, h + 6, '#0e1330'); for (let k = 0; k < 6; k++) if ((x + k * 13) % 3) rect(c, x + 4 + (k % 3) * 8, GROUND_Y - h + Math.floor(k / 3) * 8, 3, 3, '#f0d070'); }
+  // roof floor with snow
+  rect(c, 0, GROUND_Y, CORRIDOR_W, WORLD_H - GROUND_Y, '#3a3f4c');
+  for (let x = 0; x < CORRIDOR_W; x += 16) rect(c, x, GROUND_Y, 0.5, WORLD_H - GROUND_Y, '#2e323d');
+  rect(c, 0, GROUND_Y - 1, CORRIDOR_W, 2, '#e8f0ff'); rect(c, 0, GROUND_Y + 1, CORRIDOR_W, 1, '#aab8d0');
+  for (let x = 0; x < CORRIDOR_W; x += 10) rect(c, x, GROUND_Y - 2 - ((x * 7) % 3) * 0.5, 7, 1.5, '#ffffff');
+  // railing
+  for (let x = SHAFT_W + 20; x < CORRIDOR_W; x += 14) rect(c, x, GROUND_Y - 22, 1, 22, '#8a92a6');
+  rect(c, SHAFT_W + 20, GROUND_Y - 22, CORRIDOR_W, 1.5, '#aab2c6'); rect(c, SHAFT_W + 20, GROUND_Y - 11, CORRIDOR_W, 1, '#8a92a6');
+  // vents and antennas
+  for (let x = 220; x < CORRIDOR_W; x += 310) { rect(c, x, GROUND_Y - 30, 20, 30, '#4a505e'); rect(c, x - 2, GROUND_Y - 34, 24, 5, '#5a6070'); rect(c, x + 3, GROUND_Y - 24, 14, 2, '#2e323d'); rect(c, x + 3, GROUND_Y - 18, 14, 2, '#2e323d'); }
+  for (let x = 380; x < CORRIDOR_W; x += 470) { rect(c, x, GROUND_Y - 58, 1, 58, '#8a92a6'); rect(c, x - 8, GROUND_Y - 50, 17, 1, '#8a92a6'); rect(c, x - 5, GROUND_Y - 42, 11, 1, '#8a92a6'); rect(c, x - 1, GROUND_Y - 60, 3, 3, '#e8453c'); }
+  garland(c, SHAFT_W + 24, CORRIDOR_W, 40);
+  rect(c, 0, 0, SHAFT_W, GROUND_Y, '#14161f'); rect(c, SHAFT_W - 2, 0, 2, GROUND_Y, '#2b2f40');
+  for (let y = 4; y < GROUND_Y; y += 10) { rect(c, 2, y, 2, 2, '#3a3f55'); rect(c, SHAFT_W - 6, y, 2, 2, '#3a3f55'); }
+  roofBg = cv;
   return cv;
 }
 
 function getRoomBg(r: number): HTMLCanvasElement {
   if (roomBg[r]) return roomBg[r];
-  const [cv, c] = mkCanvas(ROOM_W, VIEW_H);
-  c.fillStyle = '#16182a'; c.fillRect(0, 0, ROOM_W, VIEW_H);
-  wallpaper(c, 0, 0, ROOM_W, GROUND_Y, WALL[r % WALL.length], 'rgba(255,255,255,0.12)');
-  c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(0, GROUND_Y - 18, ROOM_W, 18);
-  c.fillStyle = '#7a5a3a'; c.fillRect(0, GROUND_Y, ROOM_W, VIEW_H - GROUND_Y);
-  c.fillStyle = '#684c30'; for (let x = 0; x < ROOM_W; x += 30) c.fillRect(x, GROUND_Y, 1, VIEW_H - GROUND_Y);
+  const [cv, c] = mkCanvas(ROOM_W, WORLD_H);
+  rect(c, 0, 0, ROOM_W, WORLD_H, '#16182a');
+  wallpaper(c, 0, 0, ROOM_W, GROUND_Y, WALL[r % WALL.length], 'rgba(255,255,255,0.14)');
+  vgrad(c, 0, GROUND_Y - 24, ROOM_W, 24, '#00000022', '#00000055', 6);
+  rect(c, 0, GROUND_Y - 24, ROOM_W, 1, '#00000066'); rect(c, 0, GROUND_Y - 23, ROOM_W, 0.5, '#ffffff22');
+  // parquet
+  rect(c, 0, GROUND_Y, ROOM_W, WORLD_H - GROUND_Y, '#7a5a3a');
+  for (let y = GROUND_Y; y < WORLD_H; y += 5) { rect(c, 0, y, ROOM_W, 0.5, '#684c30'); for (let x = ((y / 5) % 2) * 15; x < ROOM_W; x += 30) rect(c, x, y, 0.5, 5, '#684c30'); }
+  rect(c, 0, GROUND_Y, ROOM_W, 1, '#9a7452'); rect(c, 0, GROUND_Y - 1, ROOM_W, 1, '#2a1c12');
+  rect(c, 140, GROUND_Y + 4, 200, 12, '#5a2a3a'); rect(c, 140, GROUND_Y + 4, 200, 0.5, '#8a4a5a'); rect(c, 142, GROUND_Y + 6, 196, 8, '#6a3446');
   garland(c, 0, ROOM_W, 6);
-  // window with snow
-  c.fillStyle = '#e8e0d0'; c.fillRect(138, 40, 52, 46);
-  c.fillStyle = '#16203a'; c.fillRect(141, 43, 46, 40);
-  c.fillStyle = '#ffffff'; for (let i = 0; i < 18; i++) c.fillRect(143 + ((i * 37) % 42), 45 + ((i * 17) % 36), 1, 1);
-  c.fillStyle = '#e8e0d0'; c.fillRect(163, 43, 2, 40); c.fillRect(141, 62, 46, 2);
-  c.fillStyle = '#dde7f2'; c.fillRect(141, 80, 46, 3);
-  // door (exit) at left
-  c.fillStyle = '#2a1a10'; c.fillRect(8, GROUND_Y - 58, 34, 58);
-  c.fillStyle = '#7a4a2a'; c.fillRect(10, GROUND_Y - 56, 30, 56);
-  c.fillStyle = '#e0b84a'; c.fillRect(35, GROUND_Y - 28, 2, 2);
-  // xmas tree
-  const tx = 286;
-  c.fillStyle = '#5a3a1a'; c.fillRect(tx - 2, GROUND_Y - 8, 5, 8);
-  for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? '#1f6a2c' : '#2a8a3a'; const w = 28 - i * 6; c.fillRect(tx - w / 2, GROUND_Y - 14 - i * 10, w, 10); }
-  c.fillStyle = '#f0d030'; c.fillRect(tx - 1, GROUND_Y - 56, 3, 3);
-  ['#e8453c', '#3c8de8', '#f0c030', '#e8453c', '#f070b0'].forEach((col, i) => { c.fillStyle = col; c.fillRect(tx - 8 + ((i * 7) % 16), GROUND_Y - 12 - i * 8, 3, 3); });
-  // stockings + gifts
-  c.fillStyle = '#c8202a'; c.fillRect(60, 36, 8, 12); c.fillRect(60, 46, 12, 4); c.fillStyle = '#fff'; c.fillRect(60, 36, 8, 3);
-  c.fillStyle = '#c8202a'; c.fillRect(262, GROUND_Y - 8, 10, 8); c.fillStyle = '#f0c030'; c.fillRect(266, GROUND_Y - 8, 2, 8);
+  // windows with snow, both sides
+  for (const wx of [92, 372]) {
+    rect(c, wx - 1, 19, 38, 36, '#cfc6b2'); rect(c, wx, 20, 36, 34, '#e8e0d0'); rect(c, wx + 2, 22, 32, 30, '#16203a');
+    vgrad(c, wx + 2, 22, 32, 30, '#0e1736', '#2a3a66', 8);
+    snowFlakes(c, wx + 3, 23, 30, 27, 16);
+    rect(c, wx + 17.5, 22, 1, 30, '#e8e0d0'); rect(c, wx + 2, 36.5, 32, 1, '#e8e0d0'); rect(c, wx - 2, 53, 40, 3, '#dde7f2');
+    rect(c, wx + 2, 22, 32, 0.5, '#ffffff33');
+  }
+  // central door
+  door(c, ROOM_DOOR_X, ROOM_DOOR_HW, 56, null);
+  // clock and pictures
+  c.fillStyle = '#e8e0c8'; c.beginPath(); c.arc(ROOM_DOOR_X, 22, 7, 0, 7); c.fill(); c.strokeStyle = '#3a2a1a'; c.lineWidth = 1; c.stroke();
+  rect(c, ROOM_DOOR_X - 0.5, 17, 1, 5, '#222'); rect(c, ROOM_DOOR_X, 21.5, 4, 1, '#222');
+  for (const [px, col] of [[160, '#a8c8e8'], [316, '#e8b8b8'], [440, '#b8e0b8']] as const) { rect(c, px, 26, 18, 14, '#2a1a10'); rect(c, px + 1, 27, 16, 12, col); rect(c, px + 4, 32, 10, 7, '#2a5a3a'); }
+  // stockings
+  for (const sx of [52, 466]) { rect(c, sx, 26, 8, 12, '#c8202a'); rect(c, sx, 36, 12, 4, '#c8202a'); rect(c, sx, 26, 8, 3, '#fff'); rect(c, sx, 29, 8, 0.5, '#8a1018'); }
   cv.dataset.ok = '1';
   roomBg[r] = cv;
   return cv;
 }
 
 // ---------- drawing helpers ----------
-function sprite(c: CanvasRenderingContext2D, name: keyof typeof sprites, x: number, y: number, flip = false, rot = 0): boolean {
+/** Sprites are authored at 2x; one texel is half a world unit. Anchor: bottom centre. */
+function sprite(c: CanvasRenderingContext2D, name: keyof typeof sprites, x: number, y: number, flip = false, rot = 0, scale = 1): boolean {
   const img = sprites[name]; if (!img) return false;
-  c.save(); c.translate(Math.round(x), Math.round(y));
+  c.save(); c.translate(q2(x), q2(y));
   if (flip) c.scale(-1, 1);
   if (rot) c.rotate(rot);
-  c.drawImage(img, -Math.floor(img.width / 2), -img.height);
+  const w = (img.width / TEX) * scale; const h = (img.height / TEX) * scale;
+  c.drawImage(img, -w / 2, -h, w, h);
   c.restore(); return true;
 }
 
-function drawItem(c: CanvasRenderingContext2D, k: string, x: number, t: number): void {
-  const bob = Math.round(Math.sin(t * 3 + x) * 1);
-  const y = GROUND_Y - 1 + bob;
+function setPieceIcon(c: CanvasRenderingContext2D, set: SetId, slot: 'outfit' | 'hat', x: number, y: number): void {
+  const col = SETS[set].color;
+  if (slot === 'outfit') { rect(c, x - 5, y - 11, 10, 10, '#000'); rect(c, x - 4.5, y - 10.5, 9, 9, col); rect(c, x - 4.5, y - 10.5, 9, 1, '#ffffff55'); rect(c, x - 4.5, y - 6, 9, 1, '#fff'); rect(c, x - 0.5, y - 10.5, 1, 9, '#00000033'); }
+  else { rect(c, x - 5, y - 9, 10, 8, '#000'); rect(c, x - 4.5, y - 8.5, 9, 7, col); rect(c, x - 4.5, y - 8.5, 9, 1, '#ffffff55'); rect(c, x - 1.5, y - 11.5, 3, 3, '#fff'); }
+}
+
+function drawItem(c: CanvasRenderingContext2D, k: string, x: number, z: number, t: number, scale = 1, floorY = GROUND_Y): void {
+  const bob = z > 0.5 ? 0 : Math.sin(t * 3 + x) * 0.5;
+  const y = floorY - 1 - z + bob;
+  const sx = q2(x);
   const set = parseSetPiece(k);
   if (set) {
-    const col = SETS[set.set].color;
-    c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(Math.round(x) - 7, y - 1, 14, 2);
-    if (set.slot === 'outfit') { c.fillStyle = '#000'; c.fillRect(Math.round(x) - 5, y - 11, 10, 10); c.fillStyle = col; c.fillRect(Math.round(x) - 4, y - 10, 8, 8); c.fillStyle = '#fff'; c.fillRect(Math.round(x) - 4, y - 6, 8, 1); }
-    else { c.fillStyle = '#000'; c.fillRect(Math.round(x) - 5, y - 9, 10, 8); c.fillStyle = col; c.fillRect(Math.round(x) - 4, y - 8, 8, 6); c.fillStyle = '#fff'; c.fillRect(Math.round(x) - 1, y - 11, 3, 3); }
-    if (Math.floor(t * 4 + x) % 4 === 0) { c.fillStyle = '#fff'; c.fillRect(Math.round(x) + 5, y - 13, 1, 1); }
+    c.fillStyle = 'rgba(255,255,255,0.22)'; c.fillRect(sx - 7, y - 0.5, 14, 1.5);
+    setPieceIcon(c, set.set, set.slot, sx, y);
+    if (z < 1 && Math.floor(t * 4 + x) % 4 === 0) rect(c, sx + 5, y - 13, 1, 1, '#fff');
     return;
   }
-  switch (k) {
-    case 'scrap': sprite(c, 'item_scrap', x, y); break;
-    case 'medkit': sprite(c, 'item_medkit', x, y); break;
-    case 'pistol': sprite(c, 'item_pistol', x, y); break;
-    case 'sledge': sprite(c, 'item_sledgehammer', x, y); break;
-    case 'gift': sprite(c, 'item_gift', x, y); break;
-    case 'ammo': c.fillStyle = '#000'; c.fillRect(Math.round(x) - 5, y - 7, 10, 7); c.fillStyle = '#c8a030'; c.fillRect(Math.round(x) - 4, y - 6, 8, 5); c.fillStyle = '#6a4a10'; c.fillRect(Math.round(x) - 3, y - 4, 6, 1); break;
-    case 'bandage': c.fillStyle = '#000'; c.fillRect(Math.round(x) - 4, y - 7, 8, 7); c.fillStyle = '#f4f0e0'; c.fillRect(Math.round(x) - 3, y - 6, 6, 5); c.fillStyle = '#c8202a'; c.fillRect(Math.round(x) - 1, y - 5, 2, 3); break;
-    case 'mandarin': c.fillStyle = '#000'; c.fillRect(Math.round(x) - 4, y - 8, 8, 8); c.fillStyle = '#f08a20'; c.fillRect(Math.round(x) - 3, y - 7, 6, 6); c.fillStyle = '#2a8a3a'; c.fillRect(Math.round(x), y - 9, 2, 2); break;
-    default: c.fillStyle = '#f0f'; c.fillRect(Math.round(x) - 3, y - 6, 6, 6);
-  }
+  if (z < 1 && k === 'airdrop') { c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(sx - 9, y - 0.5, 18, 1.5); }
+  const map: Record<string, keyof typeof sprites> = {
+    scrap: 'item_scrap', medkit: 'item_medkit', pistol: 'item_pistol', sledge: 'item_sledgehammer', gift: 'item_gift',
+    bandage: 'item_bandage', mandarin: 'item_mandarin', ammo: 'item_ammo', airdrop: 'item_airdrop',
+  };
+  const name = map[k];
+  if (name && sprite(c, name, sx, y, false, 0, scale)) return;
+  rect(c, sx - 3, y - 6, 6, 6, '#f0f');
 }
 
 function drawHeld(c: CanvasRenderingContext2D, w: WeaponId, x: number, y: number, f: 1 | -1, swing: number): void {
@@ -155,79 +227,72 @@ function drawHeld(c: CanvasRenderingContext2D, w: WeaponId, x: number, y: number
   else if (w === 'sledge') sprite(c, 'item_sledgehammer', x + f * 8, y - 2, flip, f * (swing > 0 ? 1.2 : -0.5));
   else if (w === 'cane') sprite(c, 'item_candy_cane', x + f * 8, y - 2, flip, f * (swing > 0 ? 1.2 : 0));
   else if (w === 'snowball') sprite(c, 'item_snowball', x + f * 9, y - 8, flip);
-  else if (swing > 0) { c.fillStyle = '#f0c8a0'; c.fillRect(x + f * 8 - 1, y - 8, 3, 3); }
+  else if (swing > 0) { rect(c, x + f * 8 - 1.5, y - 8, 3, 3, '#f0c8a0'); rect(c, x + f * 8 - 1.5, y - 8, 3, 0.5, '#fff4e0'); }
 }
 
-function drawPlayer(c: CanvasRenderingContext2D, p: DrawPlayer, camX: number, t: number, isMe: boolean): void {
-  const x = Math.round(p.x - camX); const feet = GROUND_Y - Math.round(p.z);
+function drawPlayer(c: CanvasRenderingContext2D, p: DrawPlayer, camX: number, t: number): void {
+  const x = q2(p.x - camX); const feet = GROUND_Y;
   const col = PLAYER_COLORS[p.color % PLAYER_COLORS.length];
-  // shadow + colour ring
   c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(x - 6, GROUND_Y - 1, 12, 2);
-  c.fillStyle = col; c.fillRect(x - 5, GROUND_Y, 10, 1);
+  rect(c, x - 5, GROUND_Y, 10, 1, col);
   const set: SetId | null = p.o && p.o === p.h ? p.o : null;
   const name = set ? (`player_${set === 'ginger' ? 'gingerbread' : set}` as const) : 'player_default';
-  const run = p.z === 0 && Math.abs(Math.sin(t * 14 + p.id)) > 0.5 && (p as unknown as { moving?: boolean }).moving;
-  const dy = run ? -1 : 0;
+  // walking: a smooth sway around the feet, the body never hops
+  const sway = p.moving ? Math.sin(t * 11 + p.id) * 0.06 : 0;
   c.save();
   if (p.hurtT > 0) c.globalAlpha = Math.floor(p.hurtT * 40) % 2 ? 0.4 : 1;
-  const ok = sprite(c, name, x, feet + 1 + dy, p.f === -1);
-  if (!ok) { c.fillStyle = col; c.fillRect(x - 5, feet - 22, 10, 22); }
+  c.translate(x, feet); c.rotate(sway); c.translate(-x, -feet);
+  const ok = sprite(c, name, x, feet + 0.5, p.f === -1);
+  if (!ok) rect(c, x - 5, feet - 22, 10, 22, col);
   if (!set) {
-    if (p.o) { c.fillStyle = SETS[p.o].color; c.fillRect(x - 4, feet - 9 + dy, 8, 5); c.fillStyle = '#000'; c.fillRect(x - 4, feet - 9 + dy, 8, 1); }
-    if (p.h) { c.fillStyle = '#000'; c.fillRect(x - 6, feet - 25 + dy, 12, 5); c.fillStyle = SETS[p.h].color; c.fillRect(x - 5, feet - 24 + dy, 10, 3); }
+    if (p.o) { rect(c, x - 4, feet - 9, 8, 5, SETS[p.o].color); rect(c, x - 4, feet - 9, 8, 1, '#000'); }
+    if (p.h) { rect(c, x - 6, feet - 25, 12, 5, '#000'); rect(c, x - 5, feet - 24, 10, 3, SETS[p.h].color); }
   }
+  drawHeld(c, p.w, x, feet - 8, p.f, p.swingT);
   c.restore();
-  if (p.hurtT > 0) { c.fillStyle = 'rgba(255,40,40,0.55)'; c.fillRect(x - 5, feet - 20, 10, 18); }
-  drawHeld(c, p.w, x, feet - 8 + dy, p.f, p.swingT);
-  if (p.heal) { c.fillStyle = '#6cf06c'; c.fillRect(x - 1, feet - 30 - Math.floor(t * 8) % 3, 3, 1); c.fillRect(x, feet - 31 - Math.floor(t * 8) % 3, 1, 3); }
-  if (p.search) txt(c, '...', x, feet - 28, '#ffe', 'center');
+  if (p.hurtT > 0) { c.fillStyle = 'rgba(255,40,40,0.5)'; c.fillRect(x - 5, feet - 20, 10, 18); }
+  if (p.heal) { const b = Math.floor(t * 8) % 3; rect(c, x - 1, feet - 30 - b, 3, 1, '#6cf06c'); rect(c, x, feet - 31 - b, 1, 3, '#6cf06c'); }
+  if (p.search) wtext(c, '...', x, feet - 28, '#ffe', 'center', 7);
   // name + hp
-  const label = isMe ? `${p.name}` : p.name;
-  txt(c, label, x, feet - 31, col, 'center', 6);
-  c.fillStyle = '#000'; c.fillRect(x - 8, feet - 29 + 0, 16, 3);
-  c.fillStyle = '#3a0d12'; c.fillRect(x - 7, feet - 28, 14, 1);
-  c.fillStyle = p.hp > 35 ? '#5ad25a' : '#e8453c'; c.fillRect(x - 7, feet - 28, Math.max(0, Math.round((14 * p.hp) / MAX_HP)), 1);
+  wtext(c, p.name, x, feet - 31.5, col, 'center', 4.5);
+  rect(c, x - 8, feet - 29, 16, 3, '#000'); rect(c, x - 7.5, feet - 28.5, 15, 2, '#3a0d12');
+  rect(c, x - 7.5, feet - 28.5, Math.max(0, (15 * p.hp) / MAX_HP), 2, p.hp > 35 ? '#5ad25a' : '#e8453c');
 }
 
 function drawPet(c: CanvasRenderingContext2D, p: PetView, camX: number, t: number): void {
-  const x = Math.round(p.x - camX); const y = GROUND_Y - Math.round(p.z);
+  const x = q2(p.x - camX);
   c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(x - 5, GROUND_Y - 1, 10, 2);
-  if (!sprite(c, 'pet_mini_reindeer', x, y + 1 - (Math.sin(t * 16) > 0.6 ? 1 : 0), p.f === -1)) { c.fillStyle = '#8a5a30'; c.fillRect(x - 6, y - 10, 12, 10); }
-  c.fillStyle = '#000'; c.fillRect(x - 6, y - 16, 12, 2); c.fillStyle = '#e8453c'; c.fillRect(x - 5, y - 16, Math.round((10 * p.hp) / 33), 1);
+  if (!sprite(c, 'pet_mini_reindeer', x, GROUND_Y + 0.5 - (Math.sin(t * 16) > 0.6 ? 0.5 : 0), p.f === -1)) rect(c, x - 6, GROUND_Y - 10, 12, 10, '#8a5a30');
+  rect(c, x - 6, GROUND_Y - 17, 12, 2.5, '#000'); rect(c, x - 5.5, GROUND_Y - 16.5, (11 * p.hp) / 33, 1.5, '#e8453c');
 }
 
+/** The core: a safe that looks tougher the more scrap was invested (no extra objects, only the look changes). */
 function drawBase(c: CanvasRenderingContext2D, b: Snapshot['bases'][number], camX: number, f: Frame, t: number): void {
   const owner = f.roster.get(b.o);
   const col = PLAYER_COLORS[(owner?.color ?? 0) % PLAYER_COLORS.length];
-  const x = Math.round(b.x - camX);
-  // core: reinforced safe with a flag
-  c.fillStyle = '#000'; c.fillRect(x - CORE_HW, GROUND_Y - 22, CORE_HW * 2, 22);
-  c.fillStyle = '#5a6070'; c.fillRect(x - CORE_HW + 1, GROUND_Y - 21, CORE_HW * 2 - 2, 20);
-  c.fillStyle = '#7a8296'; c.fillRect(x - CORE_HW + 1, GROUND_Y - 21, CORE_HW * 2 - 2, 3);
-  c.fillStyle = col; c.fillRect(x - 6, GROUND_Y - 14, 12, 6);
-  c.fillStyle = '#ffe566'; c.fillRect(x + 4, GROUND_Y - 12, 2, 2);
-  c.fillStyle = '#d0d0d0'; c.fillRect(x, GROUND_Y - 40, 1, 19);
-  c.fillStyle = col; const wave = Math.round(Math.sin(t * 4) * 1); c.fillRect(x + 1, GROUND_Y - 40, 11, 6 + wave);
-  const hpw = Math.max(0, Math.round((20 * b.hp) / CORE_HP));
-  c.fillStyle = '#000'; c.fillRect(x - 11, GROUND_Y - 44, 22, 3); c.fillStyle = '#e8453c'; c.fillRect(x - 10, GROUND_Y - 43, hpw, 1);
-  for (const side of ['L', 'R'] as const) {
-    const arr = side === 'L' ? b.L : b.R;
-    arr.forEach((hp, i) => {
-      if (hp <= 0) return;
-      const x0 = side === 'L' ? b.x - CORE_HW - PLATE_W * (i + 1) : b.x + CORE_HW + PLATE_W * i;
-      const px = Math.round(x0 - camX);
-      c.fillStyle = '#20232e'; c.fillRect(px, GROUND_Y - PLATE_H, PLATE_W, PLATE_H);
-      const shade = hp > PLATE_HP * 0.6 ? '#9aa3b5' : hp > PLATE_HP * 0.3 ? '#8a8a8a' : '#7a6a5a';
-      c.fillStyle = shade; c.fillRect(px + 1, GROUND_Y - PLATE_H + 1, PLATE_W - 2, PLATE_H - 2);
-      c.fillStyle = '#c8cfdc'; c.fillRect(px + 1, GROUND_Y - PLATE_H + 1, 1, PLATE_H - 2);
-      c.fillStyle = '#4a4f5c'; c.fillRect(px + 3, GROUND_Y - PLATE_H + 4, 2, 2); c.fillRect(px + 3, GROUND_Y - 6, 2, 2); c.fillRect(px + 3, GROUND_Y - PLATE_H / 2, 2, 2);
-      if (hp < PLATE_HP * 0.6) { c.fillStyle = '#20232e'; c.fillRect(px + 2, GROUND_Y - 24, 1, 6); c.fillRect(px + 3, GROUND_Y - 19, 2, 1); }
-    });
-  }
+  const x = q2(b.x - camX); const g = GROUND_Y; const L = b.lvl;
+  // reinforced back wall
+  if (L >= 3) { rect(c, x - CORE_HW - 5, g - 30, CORE_HW * 2 + 10, 30, '#2a2e3a'); rect(c, x - CORE_HW - 4.5, g - 29.5, CORE_HW * 2 + 9, 29, '#3a4050'); for (let i = 0; i < 4; i++) rect(c, x - CORE_HW - 3, g - 27 + i * 7, CORE_HW * 2 + 6, 0.5, '#20232e'); }
+  const w = CORE_HW + Math.min(L, 6) * 0.5;
+  rect(c, x - w - 1, g - 23, w * 2 + 2, 23, '#000');
+  vgrad(c, x - w, g - 22, w * 2, 22, L >= 5 ? '#8a94aa' : '#7a8296', L >= 5 ? '#4a5266' : '#4a5060', 6);
+  rect(c, x - w, g - 22, w * 2, 0.5, '#c8d0e0');
+  rect(c, x - 6, g - 14, 12, 6, col); rect(c, x - 6, g - 14, 12, 0.5, '#ffffff66');
+  rect(c, x + 4, g - 12, 2, 2, '#ffe566');
+  if (L >= 1) { rect(c, x - w, g - 17, w * 2, 1, '#2a2e3a'); rect(c, x - w, g - 6, w * 2, 1, '#2a2e3a'); }
+  if (L >= 2) for (const [rx, ry] of [[-w + 1, -21], [w - 2.5, -21], [-w + 1, -3], [w - 2.5, -3]] as const) rect(c, x + rx, g + ry, 1.5, 1.5, '#e8e0a0');
+  if (L >= 4) { const on = Math.floor(t * 3) % 2; rect(c, x - 1.5, g - 26, 3, 3, on ? '#ff4030' : '#802018'); }
+  if (L >= 5) for (let i = 0; i < 8; i++) { rect(c, x - w + i * (w / 4), g - 24 - (i % 2), 0.5, 1.5, '#c8c8d0'); rect(c, x - w + i * (w / 4) - 0.5, g - 23, 1.5, 0.5, '#c8c8d0'); }
+  if (L >= 7) { c.fillStyle = `rgba(120,200,255,${0.1 + Math.sin(t * 3) * 0.04})`; c.fillRect(x - w - 3, g - 28, w * 2 + 6, 28); }
+  rect(c, x, g - 44, 0.5, 22, '#d0d0d0');
+  const wave = Math.sin(t * 4) * 1; rect(c, x + 0.5, g - 44, 11, 6 + wave, col); rect(c, x + 0.5, g - 44, 11, 0.5, '#ffffff66');
+  const hpw = Math.max(0, (22 * b.hp) / Math.max(1, b.mhp));
+  rect(c, x - 11.5, g - 49, 23, 3.5, '#000'); rect(c, x - 11, g - 48.5, hpw, 2.5, b.hp / b.mhp > 0.35 ? '#e8453c' : '#ff9a30');
+  if (L > 0) wtext(c, `+${L}`, x, g - 50.5, '#9ad4ff', 'center', 4.5);
 }
 
 function elevDoorOpen(s: Snapshot['elev']): number {
-  if (s.state === 'open') return Math.min(1, (ELEV_OPEN_TIME - s.timer) / 0.4);
+  if (s.state === 'open') return Math.min(1, (ELEV_OPEN_TIME - s.timer) / 0.6);
   if (s.state === 'closing') return Math.max(0, s.timer / ELEV_CLOSE_TIME);
   return 0;
 }
@@ -238,182 +303,303 @@ function drawShaft(c: CanvasRenderingContext2D, f: Frame, camX: number, floor: n
   const here = Math.abs(e.pos - floor) < 0.02;
   const open = here ? elevDoorOpen(e) : 0;
   const dw = 36; const dx = x + 10; const dy = GROUND_Y - 54;
-  c.fillStyle = '#000'; c.fillRect(dx - 2, dy - 2, dw + 4, 56);
-  c.fillStyle = open > 0 ? '#f4e6b0' : '#3a3f4f'; c.fillRect(dx, dy, dw, 54);
-  if (open > 0) { c.fillStyle = '#d8c890'; c.fillRect(dx + 3, dy + 10, dw - 6, 44); }
+  rect(c, dx - 2, dy - 2, dw + 4, 56, '#000');
+  rect(c, dx, dy, dw, 54, open > 0 ? '#f4e6b0' : '#3a3f4f');
+  if (open > 0) rect(c, dx + 3, dy + 10, dw - 6, 44, '#d8c890');
   const half = (dw / 2) * (1 - open);
-  c.fillStyle = '#8a92a6'; c.fillRect(dx, dy, half, 54); c.fillRect(dx + dw - half, dy, half, 54);
-  c.fillStyle = '#6a7186'; c.fillRect(dx + half - 1, dy, 1, 54); c.fillRect(dx + dw - half, dy, 1, 54);
-  // indicator
-  c.fillStyle = '#000'; c.fillRect(dx + 8, dy - 14, 22, 10);
-  const shown = Math.round(e.pos);
-  txt(c, String(shown), dx + 19, dy - 6, '#ff9a30', 'center');
-  txt(c, e.dir === 1 ? '▲' : e.dir === -1 ? '▼' : '', dx + 33, dy - 6, '#ff9a30', 'center', 6);
-  // call button
+  vgrad(c, dx, dy, half, 54, '#9aa2b6', '#7a8296', 4); vgrad(c, dx + dw - half, dy, half, 54, '#9aa2b6', '#7a8296', 4);
+  rect(c, dx + half - 0.5, dy, 0.5, 54, '#5a6176'); rect(c, dx + dw - half, dy, 0.5, 54, '#5a6176');
+  rect(c, dx + 6, dy - 14, 24, 11, '#000');
+  wtext(c, String(Math.round(f.elevPos)), dx + 16, dy - 5, '#ff9a30', 'center', 7);
+  wtext(c, e.dir === 1 ? '▲' : e.dir === -1 ? '▼' : '', dx + 25, dy - 5.5, '#ff9a30', 'center', 5);
+  // call buttons: up and down
   const called = e.calls.includes(floor);
-  c.fillStyle = '#000'; c.fillRect(dx + dw + 4, GROUND_Y - 34, 6, 10);
-  c.fillStyle = called ? '#ffcf30' : '#7a7f8f'; c.fillRect(dx + dw + 5, GROUND_Y - 33, 4, 4); c.fillRect(dx + dw + 5, GROUND_Y - 28, 4, 4);
-}
-
-function hearts(c: CanvasRenderingContext2D, x: number, y: number, hp: number): void {
-  for (let i = 0; i < 8; i++) {
-    const full = hp >= (i + 1) * 12.5 - 0.01; const half = !full && hp > i * 12.5;
-    c.fillStyle = '#000'; c.fillRect(x + i * 9, y, 8, 7);
-    c.fillStyle = full ? '#e8453c' : '#3a2530'; c.fillRect(x + i * 9 + 1, y + 1, 6, 5);
-    if (half) { c.fillStyle = '#e8453c'; c.fillRect(x + i * 9 + 1, y + 1, 3, 5); }
-    if (full) { c.fillStyle = '#ff8a85'; c.fillRect(x + i * 9 + 2, y + 2, 1, 1); }
-  }
+  rect(c, dx + dw + 3, GROUND_Y - 36, 7, 14, '#000');
+  rect(c, dx + dw + 4, GROUND_Y - 35, 5, 5.5, called ? '#ffcf30' : '#7a7f8f'); rect(c, dx + dw + 4, GROUND_Y - 29, 5, 5.5, called ? '#ffcf30' : '#7a7f8f');
+  wtext(c, '▲', dx + dw + 6.5, GROUND_Y - 31, '#202020', 'center', 3.5); wtext(c, '▼', dx + dw + 6.5, GROUND_Y - 25, '#202020', 'center', 3.5);
 }
 
 // ---------- scenes ----------
 export function drawFrame(c: CanvasRenderingContext2D, f: Frame): void {
   const s = f.snap; const loc = s.view.loc;
-  const shakeX = f.fx.shake > 0 ? Math.round((Math.random() - 0.5) * f.fx.shake) : 0;
-  const shakeY = f.fx.shake > 0 ? Math.round((Math.random() - 0.5) * f.fx.shake) : 0;
-  c.save(); c.translate(shakeX, shakeY);
-  const camX = f.camX;
-  if (loc[0] === 'c') drawCorridor(c, f, camX, Number(loc.slice(1)));
-  else if (loc[0] === 'r') drawRoom(c, f, camX, loc);
+  rect(c, 0, 0, VIEW_W, VIEW_H, '#000');
+  c.save();
+  c.translate(0, TOP_BAR);
+  c.beginPath(); c.rect(0, 0, VIEW_W, WORLD_H); c.clip();
+  const sh = f.fx.shake;
+  if (sh > 0) c.translate(q2((Math.random() - 0.5) * sh), q2((Math.random() - 0.5) * sh));
+  if (loc[0] === 'c') drawCorridor(c, f, f.camX, Number(loc.slice(1)));
+  else if (loc[0] === 'r') drawRoom(c, f, loc);
   else drawCar(c, f);
+  drawTarget(c, f);
+  drawWorldOverlay(c, f);
   c.restore();
-  drawHud(c, f);
+  // thin separators of the picture strip
+  rect(c, 0, TOP_BAR - 0.5, VIEW_W, 0.5, '#343a66'); rect(c, 0, TOP_BAR + WORLD_H, VIEW_W, 0.5, '#343a66');
+  drawTopBar(c, f);
+  drawBottomBar(c, f);
 }
 
 function drawCorridor(c: CanvasRenderingContext2D, f: Frame, camX: number, floor: number): void {
-  const bg = getCorridorBg();
-  c.drawImage(bg, Math.round(camX), 0, VIEW_W, VIEW_H, 0, 0, VIEW_W, VIEW_H);
-  // twinkling garland lights
-  for (let x = SHAFT_W + 4; x < CORRIDOR_W; x += 12) {
-    const sx = x - camX; if (sx < -2 || sx > VIEW_W) continue;
-    const on = Math.floor(f.time * 2 + x / 12) % 3 !== 0;
-    if (on) { c.fillStyle = ['#ffd84a', '#ff6a5a', '#6ab4ff', '#7ae07a'][(x / 12) % 4 | 0]; c.fillRect(Math.round(sx), 10 + Math.round(Math.sin((x - SHAFT_W - 4) / 8) * 2 + 2), 2, 2); }
+  const roof = floor === f.floors;
+  const bg = roof ? getRoofBg() : getCorridorBg();
+  c.drawImage(bg, camX * TEX, 0, VIEW_W * TEX, WORLD_H * TEX, 0, 0, VIEW_W, WORLD_H);
+  if (!roof) {
+    for (let x = SHAFT_W + 4; x < CORRIDOR_W; x += 12) {
+      const sx = x - camX; if (sx < -2 || sx > VIEW_W) continue;
+      if (Math.floor(f.time * 2 + x / 12) % 3 !== 0) rect(c, q2(sx), 10 + Math.sin((x - SHAFT_W - 4) / 8) * 2 + 2, 2, 2, ['#ffd84a', '#ff6a5a', '#6ab4ff', '#7ae07a'][(x / 12) % 4 | 0]);
+    }
+    DOOR_XS.forEach((dx, i) => {
+      const sx = dx - camX; if (sx < -30 || sx > VIEW_W + 30) return;
+      wtext(c, `${floor}0${i + 1}`, q2(sx), GROUND_Y - 62.5, '#222', 'center', 5);
+    });
   }
-  DOOR_XS.forEach((dx, i) => {
-    const sx = dx - camX; if (sx < -30 || sx > VIEW_W + 30) return;
-    txt(c, `${floor}0${i + 1}`, Math.round(sx), GROUND_Y - 61, '#202020', 'center', 6);
-  });
   drawShaft(c, f, camX, floor);
-  txt(c, `ПОВЕРХ ${floor}`, VIEW_W / 2, 14, '#ffe08a', 'center', 8);
   for (const b of f.snap.bases) drawBase(c, b, camX, f, f.time);
-  for (const it of f.snap.items) { const sx = it.x - camX; if (sx > -12 && sx < VIEW_W + 12) drawItem(c, it.k, sx, f.time); }
+  for (const it of f.items) { const sx = it.x - camX; if (sx > -14 && sx < VIEW_W + 14) drawItem(c, it.k, sx, it.z, f.time); }
   drawEntities(c, f, camX);
 }
 
-function drawRoom(c: CanvasRenderingContext2D, f: Frame, camX: number, loc: string): void {
-  const r = Number(loc.split('-')[1]);
-  c.drawImage(getRoomBg(r), 0, 0);
-  for (let x = 6; x < ROOM_W; x += 12) { if (Math.floor(f.time * 2 + x / 12) % 3) { c.fillStyle = ['#ffd84a', '#ff6a5a', '#6ab4ff', '#7ae07a'][(x / 12) % 4 | 0]; c.fillRect(x, 10 + Math.round(Math.sin(x / 8) * 2 + 2), 2, 2); } }
-  for (const fu of f.snap.furn) {
-    const x = fu.x; const dim = !fu.ready;
-    c.fillStyle = '#000';
-    if (fu.t === 'wardrobe') { c.fillRect(x - 13, GROUND_Y - 46, 26, 46); c.fillStyle = dim ? '#6a5a4a' : '#a0703c'; c.fillRect(x - 12, GROUND_Y - 45, 24, 44); c.fillStyle = '#00000044'; c.fillRect(x, GROUND_Y - 45, 1, 44); c.fillStyle = '#e0b84a'; c.fillRect(x - 3, GROUND_Y - 24, 2, 4); c.fillRect(x + 2, GROUND_Y - 24, 2, 4); }
-    else if (fu.t === 'fridge') { c.fillRect(x - 11, GROUND_Y - 48, 22, 48); c.fillStyle = dim ? '#aab4bc' : '#eef4f8'; c.fillRect(x - 10, GROUND_Y - 47, 20, 46); c.fillStyle = '#9aa6b0'; c.fillRect(x - 10, GROUND_Y - 30, 20, 1); c.fillStyle = '#6a7480'; c.fillRect(x + 6, GROUND_Y - 42, 2, 8); c.fillRect(x + 6, GROUND_Y - 26, 2, 10); }
-    else { c.fillRect(x - 11, GROUND_Y - 22, 22, 22); c.fillStyle = dim ? '#6a5a4a' : '#8a5a30'; c.fillRect(x - 10, GROUND_Y - 21, 20, 20); c.fillStyle = '#6a3d20'; c.fillRect(x - 8, GROUND_Y - 19, 16, 8); c.fillRect(x - 8, GROUND_Y - 9, 16, 7); c.fillStyle = '#e0b84a'; c.fillRect(x - 1, GROUND_Y - 16, 3, 2); c.fillRect(x - 1, GROUND_Y - 6, 3, 2); }
-    if (fu.ready && Math.floor(f.time * 3) % 4 === 0) { c.fillStyle = '#fff'; c.fillRect(x + 8, GROUND_Y - 30, 1, 1); }
+function drawFurniture(c: CanvasRenderingContext2D, t: string, x: number, dim: boolean): void {
+  const g = GROUND_Y; const d = FURN_DEF[t]; if (!d) return;
+  const wood = dim ? '#6a5a4a' : '#a0703c'; const woodD = dim ? '#54463a' : '#7a5230'; const gold = '#e0b84a';
+  rect(c, x - d.w / 2 - 0.5, g - d.h - 0.5, d.w + 1, d.h + 0.5, '#000');
+  switch (t) {
+    case 'wardrobe':
+      vgrad(c, x - d.w / 2, g - d.h, d.w, d.h, wood, woodD, 6); rect(c, x - 0.25, g - d.h, 0.5, d.h, '#00000066');
+      rect(c, x - d.w / 2 + 2, g - d.h + 3, d.w / 2 - 3, d.h - 8, '#00000022'); rect(c, x + 1, g - d.h + 3, d.w / 2 - 3, d.h - 8, '#00000022');
+      rect(c, x - 3, g - 24, 1.5, 4, gold); rect(c, x + 1.5, g - 24, 1.5, 4, gold); rect(c, x - d.w / 2, g - d.h, d.w, 1, '#ffffff33'); break;
+    case 'fridge':
+      vgrad(c, x - d.w / 2, g - d.h, d.w, d.h, dim ? '#bcc6ce' : '#f4f8fc', dim ? '#98a2aa' : '#d0dce6', 6); rect(c, x - d.w / 2, g - 30, d.w, 1, '#8a96a2');
+      rect(c, x + 6, g - 42, 2, 9, '#5a6470'); rect(c, x + 6, g - 26, 2, 11, '#5a6470'); rect(c, x - 8, g - 44, 6, 3, '#e8453c'); break;
+    case 'nightstand':
+      vgrad(c, x - d.w / 2, g - d.h, d.w, d.h, wood, woodD, 4); rect(c, x - 9, g - 20, 18, 8, '#00000030'); rect(c, x - 9, g - 10, 18, 7, '#00000030');
+      rect(c, x - 1.5, g - 16, 3, 1.5, gold); rect(c, x - 1.5, g - 6, 3, 1.5, gold); rect(c, x - 5, g - d.h - 5, 10, 5, '#f0d878'); rect(c, x - 0.5, g - d.h - 1, 1, 1, '#444'); break;
+    case 'shelf':
+      rect(c, x - d.w / 2, g - d.h, d.w, d.h, woodD);
+      for (let i = 0; i < 3; i++) { const yy = g - d.h + 3 + i * 12; rect(c, x - d.w / 2 + 1, yy + 8, d.w - 2, 1.5, wood); for (let j = 0; j < 5; j++) rect(c, x - d.w / 2 + 2 + j * 5.5, yy + 1, 4, 7, ['#c8202a', '#2a5a9a', '#2a8a3a', '#c8a030', '#8a4aa0'][(i + j) % 5]); }
+      break;
+    case 'chest':
+      vgrad(c, x - d.w / 2, g - d.h, d.w, d.h, '#8a5a30', '#5a3a1c', 4); rect(c, x - d.w / 2, g - d.h + 6, d.w, 1.5, '#d0a040'); rect(c, x - 2, g - d.h + 5, 4, 4, gold);
+      rect(c, x - d.w / 2, g - d.h, d.w, 1, '#ffffff33'); break;
+    case 'sofa':
+      rect(c, x - d.w / 2, g - 24, d.w, 20, dim ? '#6a4a4a' : '#9a3a46'); rect(c, x - d.w / 2, g - 24, d.w, 6, dim ? '#7a5a5a' : '#b0505c'); rect(c, x - d.w / 2 - 1, g - 16, 5, 14, dim ? '#6a4a4a' : '#8a2a36'); rect(c, x + d.w / 2 - 4, g - 16, 5, 14, dim ? '#6a4a4a' : '#8a2a36');
+      rect(c, x - 14, g - 15, 13, 8, dim ? '#7a5a5a' : '#b04a58'); rect(c, x + 1, g - 15, 13, 8, dim ? '#7a5a5a' : '#b04a58'); rect(c, x - d.w / 2 + 2, g - 4, 3, 4, '#3a2a1a'); rect(c, x + d.w / 2 - 5, g - 4, 3, 4, '#3a2a1a'); break;
+    case 'cabinet':
+      vgrad(c, x - d.w / 2, g - d.h, d.w, d.h, wood, woodD, 5); rect(c, x - 9, g - d.h + 3, 18, 12, '#9ac8e0'); rect(c, x - 9, g - d.h + 3, 18, 0.5, '#fff'); rect(c, x - 9, g - 16, 18, 12, '#00000030'); rect(c, x - 1.5, g - 10, 3, 1.5, gold); break;
+    case 'desk':
+      rect(c, x - d.w / 2, g - 12, d.w, 3, wood); rect(c, x - d.w / 2 + 2, g - 9, 3, 9, woodD); rect(c, x + d.w / 2 - 5, g - 9, 3, 9, woodD); rect(c, x - 4, g - 22, 10, 8, '#202838'); rect(c, x - 3, g - 21, 8, 6, '#6a9ae0'); rect(c, x - 0.5, g - 14, 3, 2, '#444'); rect(c, x - d.w / 2 + 3, g - 17, 6, 5, '#e8d8a0'); break;
   }
-  for (const it of f.snap.items) drawItem(c, it.k, it.x, f.time);
-  drawEntities(c, f, 0);
-  void camX;
+}
+
+function drawRoom(c: CanvasRenderingContext2D, f: Frame, loc: string): void {
+  const r = Number(loc.split('-')[1]);
+  const camX = f.camX;
+  c.drawImage(getRoomBg(r), 0, 0, ROOM_W * TEX, WORLD_H * TEX, -camX, 0, ROOM_W, WORLD_H);
+  c.save(); c.translate(-camX, 0);
+  for (let x = 6; x < ROOM_W; x += 12) if (Math.floor(f.time * 2 + x / 12) % 3) rect(c, x, 10 + Math.sin(x / 8) * 2 + 2, 2, 2, ['#ffd84a', '#ff6a5a', '#6ab4ff', '#7ae07a'][(x / 12) % 4 | 0]);
+  const [rf, rn] = loc.slice(1).split('-').map(Number);
+  wtext(c, `${rf}0${rn + 1}`, ROOM_DOOR_X, GROUND_Y - 62, '#e8e8e8', 'center', 4.5);
+  for (const fu of f.snap.furn) {
+    drawFurniture(c, fu.t, fu.x, !fu.ready);
+    if (fu.ready && Math.floor(f.time * 3) % 4 === 0) rect(c, fu.x + 8, GROUND_Y - 30, 1, 1, '#fff');
+  }
+  for (const b of f.snap.bases) drawBase(c, b, 0, f, f.time);
+  for (const it of f.items) drawItem(c, it.k, it.x, it.z, f.time);
+  c.restore();
+  drawEntities(c, f, camX);
 }
 
 function drawCar(c: CanvasRenderingContext2D, f: Frame): void {
   const e = f.snap.elev; const ox = (VIEW_W - CAR_W) / 2;
   const moving = e.state === 'moving';
-  const sh = moving ? Math.round(Math.sin(f.time * 40)) : 0;
-  c.fillStyle = '#0c0d14'; c.fillRect(0, 0, VIEW_W, VIEW_H);
-  // shaft rails going by
-  c.fillStyle = '#1a1c28';
-  const off = moving ? (f.time * 160 * e.dir) % 20 : 0;
-  for (let y = -20; y < VIEW_H + 20; y += 20) { c.fillRect(0, Math.round(y + off), ox - 4, 2); c.fillRect(ox + CAR_W + 4, Math.round(y + off), VIEW_W - ox - CAR_W, 2); }
-  c.save(); c.translate(ox, sh);
-  c.fillStyle = '#6a5a3a'; c.fillRect(0, 6, CAR_W, GROUND_Y - 6);
-  wallpaper(c, 4, 10, CAR_W - 8, GROUND_Y - 14, '#8a7348', 'rgba(255,255,255,0.1)');
-  c.fillStyle = '#b0b8c4'; c.fillRect(4, GROUND_Y - 44, CAR_W - 8, 2); // handrail
-  c.fillStyle = '#3a3f4f'; c.fillRect(0, GROUND_Y, CAR_W, VIEW_H - GROUND_Y);
-  c.fillStyle = '#4a5064'; c.fillRect(0, GROUND_Y, CAR_W, 1);
-  garland(c, 4, CAR_W - 4, 12);
-  c.fillStyle = '#fff4c0'; c.fillRect(CAR_W / 2 - 14, 8, 28, 3);
+  rect(c, 0, 0, VIEW_W, WORLD_H, '#0c0d14');
+  // shaft rails scroll smoothly with the car's real position
+  const off = (f.elevPos * 60) % 20;
+  for (let y = -20; y < WORLD_H + 20; y += 20) { rect(c, 0, y + off, ox - 4, 1, '#242636'); rect(c, ox + CAR_W + 4, y + off, VIEW_W - ox - CAR_W, 1, '#242636'); }
+  rect(c, ox - 4, 0, 1, WORLD_H, '#1a1c28'); rect(c, ox + CAR_W + 3, 0, 1, WORLD_H, '#1a1c28');
+  c.save(); c.translate(ox, 0);
+  rect(c, 0, 0, CAR_W, GROUND_Y, '#6a5a3a');
+  wallpaper(c, 3, 4, CAR_W - 6, GROUND_Y - 8, '#8a7348', 'rgba(255,255,255,0.1)');
+  rect(c, 3, GROUND_Y - 38, CAR_W - 6, 1.5, '#b0b8c4'); rect(c, 3, GROUND_Y - 39, CAR_W - 6, 0.5, '#e0e6ee');
+  rect(c, 0, GROUND_Y, CAR_W, WORLD_H - GROUND_Y, '#3a3f4f'); rect(c, 0, GROUND_Y, CAR_W, 1, '#4a5064');
+  garland(c, 4, CAR_W - 4, 6);
+  rect(c, CAR_W / 2 - 14, 2, 28, 3, '#fff4c0');
   // floor display
-  c.fillStyle = '#000'; c.fillRect(CAR_W / 2 - 14, 18, 28, 14);
-  txt(c, String(Math.round(e.pos)), CAR_W / 2 - 4, 29, '#ff9a30', 'center', 10);
-  txt(c, e.dir === 1 ? '▲' : e.dir === -1 ? '▼' : '•', CAR_W / 2 + 8, 28, '#ff9a30', 'center', 8);
-  // panel 3x3
-  c.fillStyle = '#20232e'; c.fillRect(CAR_W - 40, 40, 34, 50);
+  rect(c, CAR_W / 2 - 16, 12, 32, 14, '#000');
+  wtext(c, String(Math.round(f.elevPos)), CAR_W / 2 - 5, 23.5, '#ff9a30', 'center', 8);
+  wtext(c, e.dir === 1 ? '▲' : e.dir === -1 ? '▼' : '•', CAR_W / 2 + 9, 22.5, '#ff9a30', 'center', 6);
+  // button panel for up to 9 floors
+  rect(c, CAR_W - 40, 28, 34, 56, '#20232e'); rect(c, CAR_W - 40, 28, 34, 0.5, '#4a5064');
   for (let i = 0; i < 9; i++) {
-    const bx = CAR_W - 36 + (i % 3) * 10; const by = 74 - Math.floor(i / 3) * 14; const fl = i + 1;
+    const bx = CAR_W - 36 + (i % 3) * 10; const by = 68 - Math.floor(i / 3) * 14; const fl = i + 1;
+    const exists = fl <= f.floors;
     const lit = e.targets.includes(fl); const cur = Math.round(e.pos) === fl;
-    c.fillStyle = '#000'; c.fillRect(bx, by, 9, 11);
-    c.fillStyle = lit ? '#ffcf30' : cur ? '#7ae07a' : '#8a90a0'; c.fillRect(bx + 1, by + 1, 7, 9);
-    txt(c, String(fl), bx + 4.5, by + 9, '#101010', 'center', 7);
+    rect(c, bx, by, 9, 11, '#000');
+    rect(c, bx + 0.5, by + 0.5, 8, 10, !exists ? '#33363f' : lit ? '#ffcf30' : cur ? '#7ae07a' : '#8a90a0');
+    if (exists) wtext(c, fl === f.floors ? 'R' : String(fl), bx + 4.5, by + 8.5, '#101010', 'center', 5);
   }
   // doors
   const open = elevDoorOpen(e); const dw = 44; const dx = 18;
-  c.fillStyle = '#000'; c.fillRect(dx - 2, GROUND_Y - 62, dw + 4, 62);
-  c.fillStyle = open > 0 ? '#f0e4b0' : '#3a3f4f'; c.fillRect(dx, GROUND_Y - 60, dw, 60);
+  rect(c, dx - 2, GROUND_Y - 62, dw + 4, 62, '#000');
+  rect(c, dx, GROUND_Y - 60, dw, 60, open > 0 ? '#f0e4b0' : '#3a3f4f');
   const half = (dw / 2) * (1 - open);
-  c.fillStyle = '#9aa2b6'; c.fillRect(dx, GROUND_Y - 60, half, 60); c.fillRect(dx + dw - half, GROUND_Y - 60, half, 60);
-  if (e.state === 'open') { c.fillStyle = '#000'; c.fillRect(dx + 8, GROUND_Y - 76, 28, 5); c.fillStyle = '#7ae07a'; c.fillRect(dx + 9, GROUND_Y - 75, Math.max(0, Math.round((26 * e.timer) / ELEV_OPEN_TIME)), 3); }
+  vgrad(c, dx, GROUND_Y - 60, half, 60, '#aab2c6', '#7a8296', 5); vgrad(c, dx + dw - half, GROUND_Y - 60, half, 60, '#aab2c6', '#7a8296', 5);
+  rect(c, dx + half - 0.5, GROUND_Y - 60, 0.5, 60, '#5a6176');
+  if (e.state === 'open') { rect(c, dx + 8, GROUND_Y - 76, 28, 5, '#000'); rect(c, dx + 9, GROUND_Y - 75, Math.max(0, (26 * e.timer) / ELEV_OPEN_TIME), 3, '#7ae07a'); }
   c.restore();
-  c.save(); c.translate(ox, sh);
+  void moving;
+  c.save(); c.translate(ox, 0);
   drawEntities(c, f, 0);
   c.restore();
 }
 
 function drawEntities(c: CanvasRenderingContext2D, f: Frame, camX: number): void {
   for (const p of f.pets) drawPet(c, p, camX, f.time);
-  const sorted = [...f.players].sort((a, b) => a.z - b.z);
-  for (const p of sorted) drawPlayer(c, p, camX, f.time, p.id === f.meId);
+  for (const p of f.players) drawPlayer(c, p, camX, f.time);
   for (const b of f.bullets) {
-    const x = Math.round(b.x - camX); const y = GROUND_Y - Math.round(b.z);
-    if (b.k === 'snowball') { c.fillStyle = '#fff'; c.fillRect(x - 1, y - 1, 3, 3); c.fillStyle = '#cfe8ff'; c.fillRect(x, y, 1, 1); }
-    else { c.fillStyle = '#fff6b0'; c.fillRect(x - (b.d === 1 ? 4 : 0), y, 5, 1); c.fillStyle = '#ffd030'; c.fillRect(x - (b.d === 1 ? 8 : -3), y, 5, 1); }
+    const x = q2(b.x - camX); const y = GROUND_Y - b.z;
+    if (b.k === 'snowball') { rect(c, x - 1.5, y - 1.5, 3, 3, '#fff'); rect(c, x - 0.5, y - 0.5, 1, 1, '#cfe8ff'); }
+    else { rect(c, x - (b.d === 1 ? 4 : 0), y - 0.5, 5, 1, '#fff6b0'); rect(c, x - (b.d === 1 ? 8 : -3), y - 0.5, 5, 1, '#ffd030'); }
   }
   f.fx.draw(c, camX);
 }
 
-function drawHud(c: CanvasRenderingContext2D, f: Frame): void {
-  const s = f.snap; const y = s.you;
-  // top-left: hearts, weapon, resources
-  c.fillStyle = 'rgba(8,10,20,0.6)'; c.fillRect(2, 2, 84, 40);
-  hearts(c, 5, 5, y.hp);
-  const w = WEAPONS[y.cur];
-  txt(c, `${w.name}${y.cur === 'pistol' ? ' ' + y.ammo : ''}`, 5, 22, '#ffe08a', 'left', 7);
-  txt(c, `Брухт ${y.scrap}  Бинт ${y.bandage}`, 5, 30, '#d8d8e8', 'left', 6);
-  txt(c, `Аптечка ${y.medkit}  Манд. ${y.mandarin}`, 5, 38, '#d8d8e8', 'left', 6);
-  // base state
-  const baseTxt = y.base.has ? `БАЗА ${Math.ceil(y.base.hp)}/${CORE_HP}  плит ${y.base.plates}` : (y.eliminated ? 'ВИБУВ' : s.prep > 0 || y.alive ? 'БАЗИ НЕМА: [E] постав на своєму поверсі' : 'БАЗИ НЕМА');
-  txt(c, baseTxt, 5, VIEW_H - 6, y.base.has ? '#9ad4ff' : '#ff9a8a', 'left', 6);
-  txt(c, `Твій поверх: ${y.floor}`, 5, VIEW_H - 14, '#8a90a8', 'left', 6);
-  // set / ability
-  if (y.set) {
-    const ability = SETS[y.set].ability;
-    const cd = y.ability > 0 ? ` ${Math.ceil(y.ability)}c` : y.ability === 0 ? ' [Q]' : '';
-    txt(c, `Сет: ${SETS[y.set].name} — ${ability}${cd}`, 5, VIEW_H - 22, SETS[y.set].color, 'left', 6);
-  } else if (y.o || y.h) txt(c, `Збери 2 предмети одного сету${y.o ? ' (є ' + SETS[y.o].name + ')' : ''}`, 5, VIEW_H - 22, '#c8c8d8', 'left', 6);
-  // roster top-right
-  let ry = 4;
-  for (const [id, st] of s.status) {
-    const r = f.roster.get(id); if (!r) continue;
-    c.fillStyle = 'rgba(8,10,20,0.6)'; c.fillRect(VIEW_W - 84, ry - 1, 82, 9);
-    c.fillStyle = PLAYER_COLORS[r.color % 8]; c.fillRect(VIEW_W - 82, ry + 1, 5, 5);
-    const label = st === 0 ? '✕' : st === 1 ? '■' : st === 2 ? '□' : '…';
-    txt(c, `${r.name.slice(0, 10)} ${label}`, VIEW_W - 74, ry + 6, st === 0 ? '#707080' : '#fff', 'left', 6);
-    ry += 9;
+/** White outline around whatever E / Space / W / S will act on, like the target frame in The Escapists. */
+function drawTarget(c: CanvasRenderingContext2D, f: Frame): void {
+  const t = f.snap.you.tgt; const loc = f.snap.view.loc;
+  if (!t || !f.snap.you.alive || loc[0] === 'e') return;
+  const x = q2(t.x - f.camX);
+  const bottom = GROUND_Y - (t.z ?? 0) + (t.k === 'item' ? -1 : 1);
+  const pulse = 0.65 + Math.sin(f.time * 8) * 0.25;
+  c.save();
+  c.globalAlpha = pulse; c.strokeStyle = '#ffffff'; c.lineWidth = 1;
+  c.strokeRect(x - t.w / 2, bottom - t.h, t.w, t.h);
+  c.globalAlpha = 1; c.fillStyle = '#ffffff';
+  const L = 3;
+  for (const [cx, cy, sx, sy] of [[x - t.w / 2, bottom - t.h, 1, 1], [x + t.w / 2, bottom - t.h, -1, 1], [x - t.w / 2, bottom, 1, -1], [x + t.w / 2, bottom, -1, -1]] as const) {
+    c.fillRect(Math.min(cx, cx + sx * L), cy - 0.5, L, 1); c.fillRect(cx - 0.5, Math.min(cy, cy + sy * L), 1, L);
   }
-  // timers / banners
-  if (s.prep > 0) txt(c, `ПІДГОТОВКА ${s.prep}c: бої вимкнені, постав базу`, VIEW_W / 2, 26, '#9affc0', 'center', 7);
-  if (y.alarm > 0 && Math.floor(f.time * 4) % 2) txt(c, "!!! ПО ТВОЇЙ БАЗІ Б'ЮТЬ !!!", VIEW_W / 2, 36, '#ff5050', 'center', 8);
-  if (f.hint) txt(c, f.hint, VIEW_W / 2, GROUND_Y - 74, '#fff6b0', 'center', 8);
+  c.restore();
+}
+
+function drawWorldOverlay(c: CanvasRenderingContext2D, f: Frame): void {
+  const s = f.snap; const y = s.you;
+  if (f.hint) wtext(c, f.hint, VIEW_W / 2, WORLD_H - 5, '#fff6b0', 'center', 6.5);
+  if (y.canPlace && y.tgt?.k !== 'base') wtext(c, '[F] Поставити базу тут', VIEW_W / 2, WORLD_H - 13, '#9affc0', 'center', 5);
+  if (y.alarm > 0 && Math.floor(f.time * 4) % 2) {
+    c.save(); c.strokeStyle = 'rgba(255,40,40,0.75)'; c.lineWidth = 3; c.strokeRect(1.5, 1.5, VIEW_W - 3, WORLD_H - 3); c.restore();
+  }
   if (y.search > 0) {
-    const k = 1 - y.search / y.searchMax; c.fillStyle = '#000'; c.fillRect(VIEW_W / 2 - 22, 60, 44, 6); c.fillStyle = '#ffe08a'; c.fillRect(VIEW_W / 2 - 21, 61, Math.round(42 * k), 4);
-    txt(c, 'Обшук...', VIEW_W / 2, 58, '#fff', 'center', 6);
+    const k = 1 - y.search / y.searchMax;
+    rect(c, VIEW_W / 2 - 22, 36, 44, 6, '#000'); rect(c, VIEW_W / 2 - 21, 37, 42 * k, 4, '#ffe08a');
+    wtext(c, 'Обшук...', VIEW_W / 2, 34, '#fff', 'center', 5);
   }
   if (!y.alive) {
-    c.fillStyle = 'rgba(40,0,0,0.35)'; c.fillRect(0, 0, VIEW_W, VIEW_H);
-    if (y.eliminated) txt(c, 'ТЕБЕ ВИБИТО. Дивишся як глядач', VIEW_W / 2, 90, '#ff9a8a', 'center', 9);
-    else txt(c, `Ти загинув. Респавн через ${Math.ceil(y.respawn)}c`, VIEW_W / 2, 90, '#ffd0c0', 'center', 9);
-    if (s.view.spec !== null) txt(c, `Спостерігаєш: ${f.roster.get(s.view.spec)?.name ?? '?'}`, VIEW_W / 2, 102, '#fff', 'center', 7);
+    c.fillStyle = 'rgba(40,0,0,0.35)'; c.fillRect(0, 0, VIEW_W, WORLD_H);
+    if (y.eliminated) wtext(c, 'ТЕБЕ ВИБИТО. Дивишся як глядач', VIEW_W / 2, 52, '#ff9a8a', 'center', 8);
+    else wtext(c, `Ти загинув. Респавн через ${Math.ceil(y.respawn)}c`, VIEW_W / 2, 52, '#ffd0c0', 'center', 8);
+    if (s.view.spec !== null) wtext(c, `Спостерігаєш: ${f.roster.get(s.view.spec)?.name ?? '?'}`, VIEW_W / 2, 64, '#fff', 'center', 6);
   }
-  if (f.banner) { c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(0, 70, VIEW_W, 30); txt(c, f.banner, VIEW_W / 2, 90, '#ffe08a', 'center', 12); }
-  void ITEM_NAMES; void FLOORS; void ROOM_EXIT_X;
+  if (f.banner) { c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(0, 40, VIEW_W, 24); wtext(c, f.banner, VIEW_W / 2, 56, '#ffe08a', 'center', 10); }
+}
+
+// ---------- UI bars (black strips above and below the picture) ----------
+function hearts(c: CanvasRenderingContext2D, x: number, y: number, hp: number): void {
+  for (let i = 0; i < 8; i++) {
+    const full = hp >= (i + 1) * 12.5 - 0.01; const half = !full && hp > i * 12.5;
+    rect(c, x + i * 9, y, 8, 7, '#000');
+    rect(c, x + i * 9 + 0.5, y + 0.5, 7, 6, full ? '#e8453c' : '#3a2530');
+    if (half) rect(c, x + i * 9 + 0.5, y + 0.5, 3.5, 6, '#e8453c');
+    if (full) rect(c, x + i * 9 + 2, y + 1.5, 1.5, 1.5, '#ff8a85');
+  }
+}
+
+function drawTopBar(c: CanvasRenderingContext2D, f: Frame): void {
+  const s = f.snap; const y = s.you;
+  rect(c, 0, 0, VIEW_W, TOP_BAR - 0.5, '#0a0b12');
+  hearts(c, 4, 3, y.hp);
+  wtext(c, String(Math.ceil(y.hp)), 78, 9.5, '#ff9a95', 'left', 5);
+  // stamina
+  const flash = y.exh && Math.floor(f.time * 5) % 2;
+  rect(c, 4, 13, 74, 6, '#000'); rect(c, 4.5, 13.5, 73, 5, '#1c2a1c');
+  rect(c, 4.5, 13.5, (73 * y.stam) / STAM_MAX, 5, flash ? '#ff5a4a' : y.exh ? '#c8503a' : y.stam > 30 ? '#6ad850' : '#e8c030');
+  rect(c, 4.5, 13.5, (73 * y.stam) / STAM_MAX, 1, '#ffffff44');
+  wtext(c, 'СТАМІНА', 80, 18.5, y.exh ? '#ff9a8a' : '#9ac89a', 'left', 4.5);
+  // base
+  const baseTxt = y.base.has ? `БАЗА ${Math.ceil(y.base.hp)}/${y.base.mhp}  рів.${y.base.lvl}/${MAX_FORT}` : y.eliminated ? 'ВИБУВ' : 'БАЗИ НЕМА';
+  wtext(c, baseTxt, 4, 27, y.base.has ? '#9ad4ff' : '#ff9a8a', 'left', 5);
+  // centre: floor and match state
+  const fl = Number(s.view.loc[0] === 'c' ? s.view.loc.slice(1) : s.view.loc[0] === 'r' ? s.view.loc.slice(1).split('-')[0] : Math.round(s.elev.pos));
+  const place = s.view.loc[0] === 'e' ? 'ЛІФТ' : fl === f.floors ? 'ДАХ' : `ПОВЕРХ ${fl}`;
+  wtext(c, place, 162, 9, '#ffe08a', 'center', 7);
+  wtext(c, `Твій поверх: ${y.floor}`, 162, 17, '#8a90a8', 'center', 4.5);
+  if (y.alarm > 0 && Math.floor(f.time * 4) % 2) wtext(c, `!!! ЛАМАЮТЬ БАЗУ (пов. ${y.base.floor}) !!!`, 162, 26, '#ff5050', 'center', 5.5);
+  else if (s.prep > 0) wtext(c, `ПІДГОТОВКА ${s.prep}c: бої вимкнені`, 162, 26, '#9affc0', 'center', 5);
+  else wtext(c, `${Math.floor(s.clock / 60)}:${String(s.clock % 60).padStart(2, '0')}`, 162, 26, '#8a90a8', 'center', 5);
+  // roster 2 x 4
+  let i = 0;
+  for (const [id, st] of s.status) {
+    const r = f.roster.get(id); if (!r) continue;
+    const col = i % 2; const row = Math.floor(i / 2); const rx = 222 + col * 50; const ry = 2 + row * 7;
+    rect(c, rx, ry + 0.5, 4, 4, PLAYER_COLORS[r.color % 8]);
+    const label = st === 0 ? '✕' : st === 1 ? '■' : st === 2 ? '□' : '…';
+    wtext(c, `${r.name.slice(0, 6)} ${label}`, rx + 6, ry + 5, st === 0 ? '#707080' : '#fff', 'left', 4);
+    i++;
+  }
+}
+
+function slotBox(c: CanvasRenderingContext2D, x: number, y: number, active: boolean, have: boolean): void {
+  rect(c, x, y, 22, 22, active ? '#ffe08a' : '#343a66');
+  rect(c, x + 0.5, y + 0.5, 21, 21, have ? '#1c2040' : '#12142a');
+  if (active) { rect(c, x + 0.5, y + 0.5, 21, 21, '#2a2a10'); rect(c, x + 1, y + 1, 20, 20, '#1c2040'); }
+}
+
+function drawBottomBar(c: CanvasRenderingContext2D, f: Frame): void {
+  const y = f.snap.you; const top = TOP_BAR + WORLD_H;
+  rect(c, 0, top + 0.5, VIEW_W, BOT_BAR - 0.5, '#0a0b12');
+  const by = top + 4;
+  let x = 4;
+  const slot = (key: string, have: boolean, active: boolean, count: string, draw: (cx: number, cy: number) => void): void => {
+    slotBox(c, x, by, active, have);
+    c.save(); if (!have) c.globalAlpha = 0.28;
+    draw(x + 11, by + 15);
+    c.restore();
+    wtext(c, key, x + 2, by + 6, active ? '#ffe08a' : '#8a90b8', 'left', 4.5);
+    if (count) wtext(c, count, x + 21, by + 20.5, '#e8eaf6', 'right', 4.2);
+    x += 24;
+  };
+  // weapon slots Z X C V
+  const wslots: ['z' | 'x' | 'c' | 'v', WeaponId | null][] = [['z', 'fist'], ['x', y.weapons.includes('sledge') ? 'sledge' : null], ['c', y.weapons.includes('pistol') ? 'pistol' : null], ['v', y.weapons.includes('snowball') ? 'snowball' : y.weapons.includes('cane') ? 'cane' : null]];
+  for (const [k, w] of wslots) {
+    const have = w !== null; const wid: WeaponId = w ?? (k === 'x' ? 'sledge' : k === 'c' ? 'pistol' : 'snowball');
+    slot(k.toUpperCase(), have, have && y.cur === w, k === 'c' && have ? `${y.ammo}` : '', (cx, cy) => {
+      if (wid === 'fist') { rect(c, cx - 4, cy - 10, 8, 7, '#000'); rect(c, cx - 3.5, cy - 9.5, 7, 6, '#f0c8a0'); rect(c, cx - 3.5, cy - 9.5, 7, 1, '#fff4e0'); for (let i = 1; i < 4; i++) rect(c, cx - 3.5 + i * 1.75, cy - 9, 0.5, 4, '#c89868'); }
+      else if (wid === 'sledge') sprite(c, 'item_sledgehammer', cx, cy - 1, false, 0, 0.9);
+      else if (wid === 'pistol') sprite(c, 'item_pistol', cx, cy - 3, false, 0, 1);
+      else if (wid === 'snowball') sprite(c, 'item_snowball', cx, cy - 3, false, 0, 1.4);
+      else sprite(c, 'item_candy_cane', cx, cy, false, 0, 0.8);
+    });
+  }
+  x += 4;
+  const cons = (key: string, name: 'item_bandage' | 'item_medkit' | 'item_mandarin', n: number, max: number): void =>
+    slot(key, n > 0, false, `${n}/${max}`, (cx, cy) => { sprite(c, name, cx, cy - 2, false, 0, 1.2); });
+  cons('H', 'item_bandage', y.bandage, ITEM_MAX.bandage);
+  cons('H', 'item_medkit', y.medkit, ITEM_MAX.medkit);
+  cons('H', 'item_mandarin', y.mandarin, ITEM_MAX.mandarin);
+  x += 4;
+  slot('F', y.scrap > 0, false, `${y.scrap}/${ITEM_MAX.scrap}`, (cx, cy) => { sprite(c, 'item_scrap', cx, cy - 2, false, 0, 1); });
+  slot('', y.ammo > 0, false, `${y.ammo}/${AMMO_MAX}`, (cx, cy) => { sprite(c, 'item_ammo', cx, cy - 2, false, 0, 1.2); });
+  x += 4;
+  slot('', !!y.o, false, '', (cx, cy) => { setPieceIcon(c, y.o ?? 'santa', 'outfit', cx, cy - 1); });
+  slot('', !!y.h, false, '', (cx, cy) => { setPieceIcon(c, y.h ?? 'santa', 'hat', cx, cy - 1); });
+  // set and ability
+  const tx = x + 2;
+  if (y.set) {
+    const cd = y.ability > 0 ? `${Math.ceil(y.ability)}c` : y.ability === 0 ? '[Q] готово' : '';
+    wtext(c, SETS[y.set].name, tx, by + 8, SETS[y.set].color, 'left', 4.5);
+    wtext(c, `${SETS[y.set].ability} ${cd}`, tx, by + 16, '#c8c8d8', 'left', 4);
+  } else if (y.o || y.h) wtext(c, 'Збери 2 речі одного сету', tx, by + 10, '#c8c8d8', 'left', 4);
+  else wtext(c, 'Сет: 2 речі', tx, by + 10, '#707590', 'left', 4);
+  void CORE_HP; void WEAPONS; void DOOR_XS; void CORRIDOR_W; void ROOM_DOOR_HW; void MAX_HP;
 }
