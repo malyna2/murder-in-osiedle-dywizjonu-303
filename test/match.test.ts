@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Match } from '../server/match.ts';
-import type { ResultEntry, ServerMsg } from '../shared/protocol.ts';
-import { DOOR_XS, PLATE_HP } from '../shared/constants.ts';
-import type { Act } from '../shared/protocol.ts';
+import type { Act, ResultEntry, ServerMsg } from '../shared/protocol.ts';
+import { DOOR_XS, FURN_SLOTS, ROOM_DOOR_X } from '../shared/constants.ts';
 
 function setup(n = 2, prep = 0) {
   const inbox: ServerMsg[][] = [];
@@ -11,137 +10,226 @@ function setup(n = 2, prep = 0) {
   const parts = Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `P${i + 1}`, color: i, send: (m: ServerMsg) => { (inbox[i] ??= []).push(m); } }));
   const m = new Match(parts, { seed: 42, prep, onEnd: (winner, results) => { ended = { winner, results }; } });
   const seqs = new Map<number, number>();
-  const press = (id: number, acts: Act[] = [], keys: { l?: boolean; r?: boolean; j?: boolean; a?: boolean } = {}, ticks = 1) => {
+  const press = (id: number, acts: Act[] = [], keys: { l?: boolean; r?: boolean; s?: boolean; a?: boolean } = {}, ticks = 1) => {
     for (let i = 0; i < ticks; i++) {
       const seq = (seqs.get(id) ?? 0) + 1; seqs.set(id, seq);
-      m.input(id, { seq, l: !!keys.l, r: !!keys.r, j: !!keys.j, a: !!keys.a, acts: i === 0 ? acts : [] });
+      m.input(id, { seq, l: !!keys.l, r: !!keys.r, s: !!keys.s, a: !!keys.a, acts: i === 0 ? acts : [] });
       m.step();
     }
   };
   const idle = (ticks: number) => { for (let i = 0; i < ticks; i++) m.step(); };
-  return { m, press, idle, inbox, ended: () => ended };
+  const snap = (i: number) => { const l = inbox[i].filter((x) => x.t === 's'); return l[l.length - 1] as Extract<ServerMsg, { t: 's' }>; };
+  return { m, press, idle, inbox, snap, ended: () => ended };
 }
 
-test('match sends start roster and per-player snapshots', () => {
+test('floors: one per player plus a neutral roof; snapshots are sent', () => {
   const { m, idle, inbox } = setup(3);
   idle(2);
   assert.equal(inbox[0][0].t, 'start');
-  const snap = inbox[0].find((x) => x.t === 's');
-  assert.ok(snap && snap.t === 's' && snap.you.loc.startsWith('c'));
+  assert.equal(m.nFloors, 4); assert.equal(m.roof, 4);
   const floors = [...m.players.values()].map((p) => p.floor);
   assert.equal(new Set(floors).size, 3);
+  assert.ok(floors.every((f) => f >= 1 && f <= 3), 'nobody lives on the roof');
+  const two = setup(2);
+  assert.equal(two.m.nFloors, 3);
 });
 
-test('E places the base on the own floor only; fortify uses scrap', () => {
+test('base: Space with an empty hand places it on the own floor only, F fortifies, HP grows linearly', () => {
   const { m, press } = setup();
   const p = m.players.get(1)!; p.x = 600;
   p.loc = { t: 'c', f: p.floor === 1 ? 2 : 1, r: 0 };
-  press(1, ['e']);
+  press(1, [], { a: true }); press(1);
   assert.equal(m.bases.has(1), false, 'wrong floor');
   p.loc = { t: 'c', f: p.floor, r: 0 };
-  press(1, ['e']);
+  press(1, [], { a: true }); press(1);
   assert.equal(m.bases.has(1), true);
-  p.scrap = 3; p.x = 560;
+  const b = m.bases.get(1)!;
+  assert.equal(b.mhp, 150);
+  p.scrap = 3; p.x = b.x + 20;
   press(1, ['f']); press(1, ['f']);
   assert.equal(p.scrap, 1);
-  assert.equal(m.bases.get(1)!.L.length, 2);
+  assert.equal(b.lvl, 2); assert.equal(b.mhp, 150 + 2 * 40); assert.equal(b.hp, b.mhp);
 });
 
-test('rooms: enter with E, search furniture for loot, leave with E', () => {
+test('base can stand in a room too', () => {
+  const { m, press } = setup();
+  const p = m.players.get(1)!;
+  p.loc = { t: 'r', f: p.floor, r: 1 }; p.x = 100; // among the furniture: Space would search, F places the base
+  press(1, ['f']);
+  const b = m.bases.get(1)!;
+  assert.ok(b && b.lk === `r${p.floor}-1`);
+  // an intruder in that room hits it
+  const q = m.players.get(2)!;
+  q.loc = { t: 'r', f: p.floor, r: 1 }; q.x = 90; q.face = 1; q.weapons.add('sledge'); q.cur = 'sledge';
+  const hp = b.hp;
+  press(2, [], { a: true }, 5);
+  assert.ok(b.hp < hp, 'core damaged inside the room');
+  assert.ok(p.alarm > 0, 'owner is alarmed');
+});
+
+test('rooms: W enters at the door, Space searches furniture, loot falls to the floor and E picks it up, S leaves', () => {
   const { m, press, idle, inbox } = setup();
-  const p = m.players.get(1)!; p.x = DOOR_XS[2];
-  press(1, ['e']);
+  const p = m.players.get(1)!; p.x = DOOR_XS[2]; p.loc = { t: 'c', f: p.floor, r: 0 };
+  press(1, ['w']);
   assert.equal(p.loc.t, 'r');
-  p.x = 120; // wardrobe
-  press(1, ['e']);
+  assert.equal(p.x, ROOM_DOOR_X, 'door is in the middle');
+  p.x = FURN_SLOTS[0].x;
+  press(1, [], { a: true }); press(1);
   assert.ok(p.searchT > 0);
   idle(30 * 3);
   assert.ok(inbox[0].some((x) => x.t === 's' && x.fx.some((e) => e.k === 'searchDone')), 'search finished');
-  p.x = 20;
-  press(1, ['e']);
+  const lk = `r${p.floor}-2`;
+  const drops = m.items.filter((i) => i.loc === lk);
+  assert.ok(drops.length >= 1);
+  idle(60); // let it land
+  assert.ok(drops.every((i) => i.z === 0));
+  // nothing was picked up automatically
+  assert.equal(p.scrap + p.ammo + p.bandage + p.medkit + p.mandarin + (p.weapons.size - 1) + (p.outfit ? 1 : 0) + (p.hat ? 1 : 0), 0);
+  const it = drops[0];
+  p.x = it.x; press(1, ['e']);
+  assert.ok(!m.items.includes(it), 'picked up with E');
+  p.x = ROOM_DOOR_X;
+  press(1, ['s']);
   assert.equal(p.loc.t, 'c');
 });
 
-test('elevator ride: call, enter, choose floor, doors close behind you', () => {
-  const { m, press, idle } = setup(2);
+test('items do not stack on loot and only E picks them up; death scatters the inventory', () => {
+  const { m, press, idle } = setup();
   const a = m.players.get(1)!; const b = m.players.get(2)!;
-  a.x = 30; b.x = 30; a.floor = 3; b.floor = 6; a.loc = { t: 'c', f: 3, r: 0 }; b.loc = { t: 'c', f: 6, r: 0 };
-  press(1, ['e']);               // call from floor 3
-  idle(30 * 4);
-  assert.equal(m.elev.floor, 3); assert.equal(m.elev.state, 'open');
-  press(1, ['e']);               // enter
-  assert.equal(a.loc.t, 'e');
-  press(1, ['7']);
-  idle(30 * 3.5); // travel 2.5 s, doors open for 3 s
-  assert.equal(m.elev.floor, 7);
+  a.loc = { t: 'c', f: a.floor, r: 0 }; a.x = 500;
+  m.addItem(`c${a.floor}`, 'scrap', 500);
+  idle(3);
+  assert.equal(a.scrap, 0, 'walking over an item does not pick it up');
   press(1, ['e']);
-  assert.deepEqual([a.loc.t, a.loc.f], ['c', 7]);
-  assert.equal(b.loc.f, 6);
+  assert.equal(a.scrap, 1);
+  b.loc = { t: 'c', f: b.floor, r: 0 }; b.x = 800; press(2, ['f']); // a base keeps the match going
+  b.x = 900; b.scrap = 8; b.medkit = 2;
+  m.damagePlayer(b, 500, a, 0);
+  idle(30);
+  const dropped = m.items.filter((i) => i.noPickBy === b.id && (i.k === 'scrap' || i.k === 'medkit'));
+  assert.equal(dropped.length, 10);
+  const xs = new Set(dropped.map((i) => Math.round(i.x / 3)));
+  assert.ok(xs.size >= 7, `spread over ${xs.size} positions`);
+  assert.ok(dropped.every((i) => i.z === 0), 'all landed');
+});
+
+test('elevator ride with W / S: call, enter, choose a floor, leave at the roof', () => {
+  const { m, press, idle } = setup(3);
+  const a = m.players.get(1)!;
+  a.x = 30; a.loc = { t: 'c', f: 1, r: 0 };
+  press(1, ['w']);                 // car is parked here: it opens
+  idle(5);
+  assert.equal(m.elev.state, 'open');
+  press(1, ['w']);                 // step in
+  assert.equal(a.loc.t, 'e');
+  press(1, ['4']);                 // the roof
+  for (let i = 0; i < 30 * 20 && !(m.elev.state === 'open' && m.elev.floor === 4); i++) idle(1);
+  assert.equal(m.elev.floor, 4);
+  press(1, ['s']);
+  assert.deepEqual([a.loc.t, a.loc.f], ['c', 4]);
+});
+
+test('the roof has no rooms and brings an airdrop that bursts into loot', () => {
+  const { m, press, idle } = setup(2);
+  const a = m.players.get(1)!;
+  a.loc = { t: 'c', f: m.roof, r: 0 }; a.x = DOOR_XS[0];
+  press(1, ['w']);
+  assert.equal(a.loc.t, 'c', 'no door on the roof');
+  idle(30 * 100);
+  const drop = m.items.find((i) => i.k === 'airdrop');
+  assert.ok(drop, 'airdrop is lying on the roof');
+  assert.equal(drop!.loc, `c${m.roof}`);
+  idle(60);
+  a.x = drop!.x; press(1, ['e']);
+  assert.ok(!m.items.includes(drop!));
+  assert.ok(m.items.filter((i) => i.loc === `c${m.roof}`).length >= 5);
 });
 
 test('a second player can hop in on the way if called in the same direction', () => {
-  const { m, press, idle } = setup(2);
+  const { m, press, idle } = setup(3);
   const a = m.players.get(1)!; const b = m.players.get(2)!;
-  a.x = 30; b.x = 30; a.loc = { t: 'c', f: 1, r: 0 }; b.loc = { t: 'c', f: 4, r: 0 };
-  press(1, ['e']); idle(5);         // car is already on floor 1: doors open
-  press(1, ['e']); press(1, ['9']); // a rides to 9
-  press(2, ['e'], { j: true });     // b calls "up" from floor 4
+  a.x = 30; b.x = 30; a.loc = { t: 'c', f: 1, r: 0 }; b.loc = { t: 'c', f: 3, r: 0 };
+  press(1, ['w']); idle(5);         // car is already on floor 1: doors open
+  press(1, ['w']); press(1, ['4']); // a rides to the roof
+  press(2, ['w']);                  // b calls "up" from floor 3
   let stopped = false;
-  for (let i = 0; i < 30 * 12 && !stopped; i++) { idle(1); stopped = m.elev.state === 'open' && m.elev.floor === 4; }
-  assert.ok(stopped, 'car stopped at 4 on the way up');
-  press(2, ['e']);
+  for (let i = 0; i < 30 * 12 && !stopped; i++) { idle(1); stopped = m.elev.state === 'open' && m.elev.floor === 3; }
+  assert.ok(stopped, 'car stopped at 3 on the way up');
+  press(2, ['w']);
   assert.equal(b.loc.t, 'e');
   assert.equal(a.loc.t, 'e'); // both in the same car, free to fight
 });
 
-test('shooting hits the first player in line; prep time blocks damage', () => {
+test('weapon slots Z X C V pick the weapon; Space attacks with it', () => {
+  const { m, press } = setup(2, 0);
+  const a = m.players.get(1)!, b = m.players.get(2)!;
+  a.loc = b.loc = { t: 'c', f: 2, r: 0 }; a.x = 200; b.x = 260;
+  a.weapons.add('pistol'); a.ammo = 5;
+  press(1, ['x']);
+  assert.equal(a.cur, 'fist', 'no sledgehammer: slot X is empty');
+  press(1, ['c']);
+  assert.equal(a.cur, 'pistol');
+  press(1, [], { a: true }, 12);
+  assert.ok(b.hp < 100 && a.ammo < 5, `hp ${b.hp} ammo ${a.ammo}`);
+  press(1, ['z']);
+  assert.equal(a.cur, 'fist');
+  a.outfit = a.hat = 'snowman';
+  press(1, ['v']);
+  assert.equal(a.cur, 'snowball');
+});
+
+test('prep time blocks damage', () => {
   const prepped = setup(2, 10);
   const p1 = prepped.m.players.get(1)!, p2 = prepped.m.players.get(2)!;
-  p1.loc = p2.loc = { t: 'c', f: 5, r: 0 }; p1.x = 200; p2.x = 260; p1.face = 1;
+  p1.loc = p2.loc = { t: 'c', f: 2, r: 0 }; p1.x = 200; p2.x = 260; p1.face = 1;
   p1.weapons.add('pistol'); p1.cur = 'pistol'; p1.ammo = 5;
   prepped.press(1, [], { a: true }, 20);
   assert.equal(p2.hp, 100, 'no damage during prep');
-
-  const { m, press } = setup(2, 0);
-  const a = m.players.get(1)!, b = m.players.get(2)!;
-  a.loc = b.loc = { t: 'c', f: 5, r: 0 }; a.x = 200; b.x = 260;
-  a.weapons.add('pistol'); a.cur = 'pistol'; a.ammo = 5;
-  press(1, [], { a: true }, 12);
-  assert.ok(b.hp < 100 && a.ammo < 5, `hp ${b.hp} ammo ${a.ammo}`);
 });
 
-test('bases: plates block walking, sledgehammer breaks them and the core; no base = elimination and win', () => {
+test('sprint burns stamina and is faster; running dry forces a rest; a mandarin restores stamina', () => {
+  const { m, press } = setup(2, 0);
+  const a = m.players.get(1)!;
+  a.loc = { t: 'c', f: a.floor, r: 0 }; a.x = 100;
+  press(1, [], { r: true }, 30);
+  const walked = a.x - 100;
+  a.x = 100; a.stam = 100;
+  press(1, [], { r: true, s: true }, 30);
+  assert.ok(a.x - 100 > walked * 1.5, 'sprint is faster');
+  assert.ok(a.stam < 80, `stamina spent: ${a.stam}`);
+  press(1, [], { r: true, s: true }, 30 * 3);
+  assert.equal(a.exh, true, 'ran dry');
+  const x0 = a.x; press(1, [], { r: true, s: true }, 30);
+  assert.ok(a.x - x0 < walked * 1.2, 'no sprint while exhausted');
+  a.mandarin = 1; a.hp = 100;
+  const st = a.stam; press(1, ['h']);
+  assert.ok(a.stam >= st + 40 && a.mandarin === 0);
+});
+
+test('bases: sledgehammer breaks the core; no base = elimination and win', () => {
   const { m, press, idle, ended } = setup(2, 0);
   const a = m.players.get(1)!, b = m.players.get(2)!;
   const f = b.floor;
   a.loc = b.loc = { t: 'c', f, r: 0 };
-  b.x = 800; press(2, ['e']);
-  b.scrap = 4; b.x = 770; press(2, ['f']); press(2, ['f']);
-  assert.equal(m.bases.get(2)!.L.length, 2);
-  b.x = 800; b.x = 1000; // owner leaves; stands to the right
-  a.x = 600; a.weapons.add('sledge'); a.cur = 'sledge'; a.face = 1;
-  press(1, [], { r: true }, 90);
-  assert.ok(a.x < 800 - 10 - 16, `blocked at ${a.x}`);
-  // hammer the plates
-  for (let i = 0; i < 12; i++) press(1, [], { a: true }, 30);
-  const base = m.bases.get(2);
-  assert.ok(!base || base.L.every((hp) => hp <= 0), 'plates gone');
-  for (let i = 0; i < 40 && m.bases.has(2); i++) { a.x = Math.min(a.x, 770); press(1, [], { r: true, a: true }, 30); }
+  b.x = 800; press(2, [], { a: true }); press(2);
+  b.scrap = 4; press(2, ['f']); press(2, ['f']);
+  assert.equal(m.bases.get(2)!.lvl, 2);
+  b.x = 1000; // owner leaves
+  a.x = 780; a.weapons.add('sledge'); a.cur = 'sledge'; a.face = 1;
+  for (let i = 0; i < 40 && m.bases.has(2); i++) { a.x = 780; press(1, [], { a: true }, 30); }
   assert.equal(m.bases.has(2), false, 'core destroyed');
-  // b dies without a base -> eliminated, a wins
   b.hp = 1; b.x = 1000;
   m.damagePlayer(b, 50, a, 0);
   idle(2);
   assert.equal(b.eliminated, true);
   assert.equal(ended()?.winner, 1);
   assert.equal(ended()?.results[0].place, 1);
-  void PLATE_HP;
 });
 
-test('respawn at base after death while the base stands', () => {
+test('respawn at the base after death while the base stands', () => {
   const { m, press, idle } = setup(2, 0);
   const a = m.players.get(1)!, b = m.players.get(2)!;
-  b.loc = { t: 'c', f: b.floor, r: 0 }; b.x = 600; press(2, ['e']);
+  b.loc = { t: 'c', f: b.floor, r: 0 }; b.x = 600; press(2, [], { a: true }); press(2);
   assert.ok(m.bases.has(2));
   m.damagePlayer(b, 500, a, 0);
   assert.equal(b.alive, false);
@@ -168,11 +256,11 @@ test('set bonuses: snowman gets snowballs, santa spawns a gift, reindeer summons
 });
 
 test('picking up 2 pieces of one set activates it; armor reduces damage', () => {
-  const { m, idle } = setup(2, 0);
+  const { m, press } = setup(2, 0);
   const a = m.players.get(1)!;
   a.x = 500; a.loc = { t: 'c', f: a.floor, r: 0 };
   m.addItem(`c${a.floor}`, 'ginger_outfit', 500); m.addItem(`c${a.floor}`, 'ginger_hat', 500);
-  idle(2);
+  press(1, ['e']); press(1, ['e']);
   assert.equal(a.set, 'ginger');
   assert.ok(a.effWeapons().includes('cane'));
   m.damagePlayer(a, 20, null, 0);

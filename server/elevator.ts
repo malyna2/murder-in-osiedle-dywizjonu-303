@@ -1,4 +1,4 @@
-import { ELEV_CLOSE_TIME, ELEV_OPEN_TIME, ELEV_SPEED, FLOORS } from '../shared/constants.ts';
+import { ELEV_CLOSE_TIME, ELEV_OPEN_TIME, ELEV_SPEED } from '../shared/constants.ts';
 import type { ElevState } from '../shared/protocol.ts';
 
 export type CallDir = 'up' | 'down' | 'any';
@@ -17,12 +17,14 @@ export class Elevator {
   calls = new Map<number, Set<CallDir>>();
   onEvent: (e: ElevEvent, floor: number) => void = () => {};
 
+  constructor(readonly maxFloor = 9) {}
+
   get floor(): number { return Math.round(this.pos); }
   get atFloor(): boolean { return Math.abs(this.pos - Math.round(this.pos)) < 1e-6; }
   get doorsOpen(): boolean { return this.state === 'open'; }
 
   call(floor: number, dir: CallDir): void {
-    if (floor < 1 || floor > FLOORS) return;
+    if (floor < 1 || floor > this.maxFloor) return;
     // doors already open here: nothing to call
     if (this.state === 'open' && this.floor === floor) return;
     let s = this.calls.get(floor);
@@ -31,7 +33,7 @@ export class Elevator {
   }
 
   press(floor: number): boolean {
-    if (floor < 1 || floor > FLOORS) return false;
+    if (floor < 1 || floor > this.maxFloor) return false;
     if (this.state === 'open' && this.floor === floor) return false;
     if (this.state === 'moving' && Math.abs(this.pos - floor) < 1e-6) return false;
     this.targets.add(floor);
@@ -39,7 +41,7 @@ export class Elevator {
   }
 
   private anyBeyond(from: number, dir: number): boolean {
-    for (let f = from + dir; f >= 1 && f <= FLOORS; f += dir) {
+    for (let f = from + dir; f >= 1 && f <= this.maxFloor; f += dir) {
       if (this.targets.has(f) || this.calls.has(f)) return true;
     }
     return false;
@@ -97,12 +99,12 @@ export class Elevator {
       // reached/passed an integer floor in this step?
       if (crossed !== startF || Math.abs(next - Math.round(next)) < 1e-9) {
         const f = Math.round(this.dir === 1 ? Math.max(crossed, startF + (Math.abs(this.pos - startF) < 1e-9 ? 1 : 0)) : Math.min(crossed, startF - (Math.abs(this.pos - startF) < 1e-9 ? 1 : 0)));
-        if (f >= 1 && f <= FLOORS && Math.abs(next - f) <= Math.abs(step) + 1e-9 && (this.dir === 1 ? next >= f - 1e-9 : next <= f + 1e-9)) {
+        if (f >= 1 && f <= this.maxFloor && Math.abs(next - f) <= Math.abs(step) + 1e-9 && (this.dir === 1 ? next >= f - 1e-9 : next <= f + 1e-9)) {
           if (this.shouldStop(f)) { this.pos = f; this.openHere(); return; }
           if (!this.anyBeyond(f, this.dir)) { this.pos = f; this.state = 'idle'; return; }
         }
       }
-      this.pos = Math.min(FLOORS, Math.max(1, next));
+      this.pos = Math.min(this.maxFloor, Math.max(1, next));
     }
   }
 

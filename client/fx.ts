@@ -1,4 +1,5 @@
 import { GROUND_Y } from '../shared/constants.ts';
+import { wtext } from './text.ts';
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: string; size: number; g: number; shell?: boolean }
 interface FloatText { x: number; y: number; text: string; life: number; color: string }
@@ -77,12 +78,7 @@ export class Fx {
       }
       ctx.globalAlpha = 1;
     }
-    ctx.font = 'bold 8px monospace'; ctx.textAlign = 'center';
-    for (const t of this.texts) {
-      ctx.globalAlpha = Math.min(1, t.life / 0.3);
-      ctx.fillStyle = '#000'; ctx.fillText(t.text, Math.round(t.x - camX) + 1, Math.round(t.y) + 1);
-      ctx.fillStyle = t.color; ctx.fillText(t.text, Math.round(t.x - camX), Math.round(t.y));
-    }
+    for (const t of this.texts) wtext(ctx, t.text, t.x - camX, t.y, t.color, 'center', 6, Math.min(1, t.life / 0.3));
     ctx.globalAlpha = 1;
   }
 }

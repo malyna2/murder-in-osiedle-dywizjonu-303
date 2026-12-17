@@ -1,19 +1,17 @@
-import {
-  CAR_W, CORRIDOR_W, DOOR_HW, DOOR_XS, DT, PLATE_H, PLATE_W, CORE_HW, ROOM_W, SHAFT_W, VIEW_W, PLAYER_COLORS,
-} from '../shared/constants.ts';
-import { stepMove } from '../shared/physics.ts';
-import type { MoveState, Solid } from '../shared/physics.ts';
+import { CAR_W, CORRIDOR_W, DT, PLAYER_COLORS, ROOM_W, VIEW_W, floorsFor } from '../shared/constants.ts';
+import { freshMove, stepMove } from '../shared/physics.ts';
+import type { MoveState } from '../shared/physics.ts';
 import type { Act, ClientMsg, FxEvent, RosterEntry, Snapshot } from '../shared/protocol.ts';
 import { GameAudio } from './audio.ts';
 import { Fx } from './fx.ts';
 import { drawFrame } from './render.ts';
 import type { DrawPlayer, Frame } from './render.ts';
 
-interface Pending { seq: number; l: boolean; r: boolean; j: boolean }
+interface Pending { seq: number; l: boolean; r: boolean; s: boolean }
 interface Stamped { s: Snapshot; at: number }
 const INTERP_MS = 100;
 
-const boundsOf = (loc: string): [number, number] => (loc[0] === 'c' ? [8, CORRIDOR_W - 8] : loc[0] === 'r' ? [8, ROOM_W - 8] : [10, CAR_W - 10]);
+const boundsOf = (loc: string): [number, number] => (loc[0] === 'c' ? [12, CORRIDOR_W - 12] : loc[0] === 'r' ? [12, ROOM_W - 12] : [12, CAR_W - 12]);
 
 /** Client-side game state: interpolation of other entities, prediction of our own movement, effects and sounds. */
 export class ClientGame {
@@ -25,9 +23,12 @@ export class ClientGame {
   keys = new Set<string>();
   pressed: Act[] = [];
   mouseDown = false;
+  private tapA = false; // a tap shorter than one 30 Hz tick still counts as one tick of Space
   seq = 0;
   pending: Pending[] = [];
-  me: MoveState & { f: 1 | -1; loc: string } = { x: 0, z: 0, vz: 0, kb: 0, lock: 0, f: 1, loc: '' };
+  me: MoveState & { f: 1 | -1; loc: string } = { ...freshMove(), f: 1, loc: '' };
+  floors = 3;
+  elevPos = 1;
   private acc = 0; private time = 0;
   private lastLoc = '';
   private stepDist = new Map<number, { x: number; d: number }>();
@@ -43,13 +44,18 @@ export class ClientGame {
   constructor(public audio: GameAudio, roster: RosterEntry[], meId: number) {
     this.meId = meId;
     for (const r of roster) this.roster.set(r.id, { name: r.name, color: r.color, floor: r.floor });
+    this.floors = floorsFor(roster.length);
   }
 
   // ---------- input ----------
   keyDown(code: string, repeat: boolean): void {
     this.keys.add(code);
     if (repeat) return;
-    const map: Record<string, Act> = { KeyE: 'e', KeyQ: 'q', KeyF: 'f', KeyH: 'h', KeyX: 'x', Tab: 'x' };
+    if (code === 'Space' || code === 'KeyJ') this.tapA = true;
+    const map: Record<string, Act> = {
+      KeyE: 'e', KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyQ: 'q', KeyF: 'f', KeyH: 'h',
+      KeyZ: 'z', KeyX: 'x', KeyC: 'c', KeyV: 'v',
+    };
     if (map[code]) this.pressed.push(map[code]);
     const m = /^(Digit|Numpad)([1-9])$/.exec(code);
     if (m) this.pressed.push(m[2] as Act);
@@ -57,36 +63,23 @@ export class ClientGame {
   keyUp(code: string): void { this.keys.delete(code); }
   private held() {
     const k = this.keys;
-    return { l: k.has('KeyA') || k.has('ArrowLeft'), r: k.has('KeyD') || k.has('ArrowRight'), j: k.has('Space') || k.has('KeyW') || k.has('ArrowUp'), a: k.has('KeyJ') || this.mouseDown };
-  }
-
-  private solids(): Solid[] {
-    const out: Solid[] = [];
-    const s = this.latest; if (!s || this.me.loc[0] !== 'c') return out;
-    for (const b of s.bases) {
-      if (b.o === this.meId) continue;
-      b.L.forEach((hp, i) => { if (hp > 0) { const x1 = b.x - CORE_HW - PLATE_W * i; out.push({ x0: x1 - PLATE_W, x1, h: PLATE_H }); } });
-      b.R.forEach((hp, i) => { if (hp > 0) { const x0 = b.x + CORE_HW + PLATE_W * i; out.push({ x0, x1: x0 + PLATE_W, h: PLATE_H }); } });
-    }
-    return out;
+    return { l: k.has('KeyA') || k.has('ArrowLeft'), r: k.has('KeyD') || k.has('ArrowRight'), s: k.has('ShiftLeft') || k.has('ShiftRight'), a: k.has('Space') || k.has('KeyJ') || this.mouseDown || this.tapA };
   }
 
   /** One fixed 30 Hz input frame: predict locally and send to the server. */
   private inputTick(): void {
     if (!this.latest) return;
     const h = this.held();
+    this.tapA = false;
     const acts = this.pressed.splice(0, 4);
     const seq = ++this.seq;
-    this.send({ t: 'in', seq, l: h.l, r: h.r, j: h.j, a: h.a, acts });
+    this.send({ t: 'in', seq, l: h.l, r: h.r, s: h.s, a: h.a, acts });
     if (this.latest.you.alive) {
       const [mn, mx] = boundsOf(this.me.loc);
-      const wasAir = this.me.z > 0; const vzBefore = this.me.vz;
-      stepMove(this.me, h, this.solids(), mn, mx);
+      stepMove(this.me, h, mn, mx);
       if (h.r && !h.l && this.me.lock <= 0) this.me.f = 1; else if (h.l && !h.r && this.me.lock <= 0) this.me.f = -1;
-      this.pending.push({ seq, l: h.l, r: h.r, j: h.j });
+      this.pending.push({ seq, l: h.l, r: h.r, s: h.s });
       if (this.pending.length > 90) this.pending.shift();
-      if (vzBefore === 0 && this.me.vz > 0) this.audio.play('jump', 0.7);
-      if (wasAir && this.me.z === 0) { this.audio.play('land', 0.7); this.fx.dust(this.me.x, 4); }
     }
   }
 
@@ -97,7 +90,8 @@ export class ClientGame {
     if (this.lastLoc !== y.loc || !this.latest) {
       this.fx.clear(); this.snaps = []; this.pending = []; this.stepDist.clear();
       this.lastLoc = y.loc;
-      this.me = { x: y.x, z: y.z, vz: y.vz, kb: y.kb, lock: y.lock, f: y.f, loc: y.loc };
+      this.me = { x: y.x, z: y.z, vz: y.vz, kb: y.kb, lock: y.lock, stam: y.stam, exh: y.exh, rd: y.rd, f: y.f, loc: y.loc };
+      this.elevPos = s.elev.pos;
     }
     this.snaps.push({ s, at: now });
     if (this.snaps.length > 12) this.snaps.shift();
@@ -105,10 +99,11 @@ export class ClientGame {
     // reconcile own movement
     this.me.loc = y.loc;
     this.me.x = y.x; this.me.z = y.z; this.me.vz = y.vz; this.me.kb = y.kb; this.me.lock = y.lock; this.me.f = y.f;
+    this.me.stam = y.stam; this.me.exh = y.exh; this.me.rd = y.rd;
     this.pending = this.pending.filter((p) => p.seq > s.ack);
     if (y.alive) {
-      const [mn, mx] = boundsOf(y.loc); const sol = this.solids();
-      for (const p of this.pending) stepMove(this.me, p, sol, mn, mx);
+      const [mn, mx] = boundsOf(y.loc);
+      for (const p of this.pending) stepMove(this.me, p, mn, mx);
     }
     for (const e of s.fx) this.handleFx(e, s);
     if (this.prevAlive && !y.alive) { this.fx.addShake(5); }
@@ -165,9 +160,7 @@ export class ClientGame {
       case 'elevClose': if (inCar || floor === e.n) a.play('elevClose', 0.8); break;
       case 'elevArrive': if (inCar) fx.addShake(1.5); break;
       case 'btn': a.play('btn', inCar ? 0.9 : 0.2); break;
-      case 'ability': if (e.v === 'santa') a.play('gift', vol * 0.6, pan); else if (e.v === 'midnight') { a.play('midnight', 0.7); this.showBanner('ОПІВНІЧ! Укріплення руйнуються'); } break;
-      case 'jump': if (!mine) a.play('jump', vol * 0.5, pan); break;
-      case 'land': if (!mine) { a.play('land', vol * 0.5, pan); fx.dust(e.x, 3); } break;
+      case 'ability': if (e.v === 'santa') a.play('gift', vol * 0.6, pan); else if (e.v === 'midnight') { a.play('midnight', 0.7); this.showBanner('ОПІВНІЧ! Бази слабшають'); } else if (e.v === 'airdrop') { a.play('gift', 0.8); this.showBanner('AIRDROP на даху!'); } break;
     }
     void s;
   }
@@ -185,6 +178,7 @@ export class ClientGame {
     if (this.alarmT > 0) { this.alarmT -= dt; if (Math.floor(this.time * 4) !== Math.floor((this.time - dt) * 4) && Math.floor(this.time * 4) % 2 === 0) this.audio.play('alarm', 0.7); }
     if (this.searchSfx > 0) this.searchSfx -= dt;
     const s = this.latest; if (!s) return;
+    this.elevPos += (s.elev.pos - this.elevPos) * Math.min(1, dt * 14);
     // music + hum
     const inCar = s.view.loc === 'e';
     this.audio.setMusic(inCar ? 'car' : 'off');
@@ -193,7 +187,7 @@ export class ClientGame {
   }
 
   /** Interpolated view of entities at (now - 100 ms). */
-  private interpolated(nowMs: number): { players: DrawPlayer[]; pets: Snapshot['pets']; bullets: Snapshot['bullets'] } {
+  private interpolated(nowMs: number): { players: DrawPlayer[]; pets: Snapshot['pets']; bullets: Snapshot['bullets']; items: Snapshot['items'] } {
     const latest = this.latest!;
     const t = nowMs - INTERP_MS;
     let a = this.snaps[0]; let b = this.snaps[this.snaps.length - 1];
@@ -208,7 +202,7 @@ export class ClientGame {
       const prev = this.stepDist.get(p.id);
       const x = mine ? this.me.x : px;
       const moving = !!prev && Math.abs(prev.x - x) > 0.05;
-      const dp: DrawPlayer & { moving?: boolean } = {
+      const dp: DrawPlayer = {
         ...p, x, z: mine ? this.me.z : pz, f: mine ? this.me.f : p.f,
         name: r?.name ?? '?', color: r?.color ?? 0, swingT: this.swing.get(p.id) ?? 0, hurtT: this.hurt.get(p.id) ?? 0, moving,
       };
@@ -220,30 +214,32 @@ export class ClientGame {
     });
     const pets = latest.pets.map((p) => { const p0 = a.s.pets.find((q) => q.id === p.id); return p0 ? { ...p, x: lerp(p0.x, p.x), z: lerp(p0.z, p.z) } : p; });
     const bullets = latest.bullets.map((p) => { const p0 = a.s.bullets.find((q) => q.id === p.id); return p0 ? { ...p, x: lerp(p0.x, p.x) } : p; });
-    return { players, pets, bullets };
+    const items = latest.items.map((p) => { const p0 = a.s.items.find((q) => q.id === p.id); return p0 ? { ...p, x: lerp(p0.x, p.x), z: lerp(p0.z, p.z) } : p; });
+    return { players, pets, bullets, items };
   }
 
   private cameraX(): number {
     const s = this.latest!;
     const loc = s.view.loc;
-    if (loc[0] !== 'c') return 0;
+    if (loc[0] === 'e') return 0;
+    const width = loc[0] === 'c' ? CORRIDOR_W : ROOM_W;
     const fx = s.view.spec === null && s.you.alive ? this.me.x : s.view.x;
-    return Math.round(Math.min(CORRIDOR_W - VIEW_W, Math.max(0, fx - VIEW_W / 2)));
+    return Math.round(Math.min(width - VIEW_W, Math.max(0, fx - VIEW_W / 2)) * 2) / 2;
   }
 
   private hint(): string {
     const s = this.latest!; const y = s.you; if (!y.alive) return '';
-    const x = this.me.x; const loc = s.view.loc;
-    if (loc[0] === 'c') {
-      if (x < SHAFT_W + 6) return s.elev.state === 'open' && Math.round(s.elev.pos) === Number(loc.slice(1)) ? '[E] Зайти в ліфт' : '[E] Викликати ліфт  (E+Пробіл вгору, E+← вниз)';
-      if (DOOR_XS.some((d) => Math.abs(d - x) < DOOR_HW + 6)) return '[E] Увійти';
-      if (!y.base.has && y.floor === Number(loc.slice(1)) && x > 90 && x < CORRIDOR_W - 90 && !y.eliminated) return '[E] Поставити базу';
-      if (y.base.has && Math.abs(x - y.base.x) < 70 && y.scrap > 0) return '[F] Укріпити (1 брухт)';
-    } else if (loc[0] === 'r') {
-      if (x < 48) return '[E] Вийти';
-      if (s.furn.some((f) => Math.abs(f.x - x) < 16 && f.ready)) return '[E] Обшукати';
-    } else if (s.elev.state === 'open') return '[E] Вийти з ліфта';
-    else return 'Натисни 1–9, щоб обрати поверх';
+    const loc = s.view.loc;
+    if (loc[0] === 'e') return s.elev.state === 'open' ? '[W] / [S] Вийти з ліфта' : 'Цифри 1–9: обери поверх';
+    const t = y.tgt;
+    if (!t) return '';
+    switch (t.k) {
+      case 'item': return '[E] Підняти';
+      case 'furn': return '[Пробіл] Обшукати';
+      case 'base': return y.base.has ? '[Пробіл] Укріпити (1 брухт)' : '[Пробіл] Поставити базу';
+      case 'door': return loc[0] === 'r' ? '[S] Вийти' : '[W] Увійти';
+      case 'shaft': return s.elev.state === 'open' && Math.round(s.elev.pos) === Number(loc.slice(1)) ? '[W] / [S] Зайти в ліфт' : '[W] Викликати вгору   [S] Викликати вниз';
+    }
     return '';
   }
 
@@ -253,7 +249,7 @@ export class ClientGame {
     const it = this.interpolated(nowMs);
     const frame: Frame = {
       snap: s, ...it, meId: this.meId, camX: this.cameraX(), time: this.time, fx: this.fx, roster: this.roster,
-      hint: this.hint(), banner: this.banner,
+      hint: this.hint(), banner: this.banner, floors: this.floors, elevPos: this.elevPos,
     };
     drawFrame(c, frame);
   }

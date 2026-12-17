@@ -16,4 +16,4 @@
 
 ## Графіка
 
-Пікселі-спрайти гравців, предметів і оленя генеруються скриптом [`tools/gen_prerenders.py`](tools/gen_prerenders.py) (оригінальні), сирі спрайти лежать в [`art/sprites`](art/sprites). Фони коридору, кімнат і ліфта малюються кодом у [`client/render.ts`](client/render.ts).
+Пікселі-спрайти гравців, предметів і оленя в подвійній роздільності генеруються скриптом [`tools/gen_sprites.py`](tools/gen_sprites.py) (оригінальні, малюнок береться з `tools/gen_prerenders.py`), готові лежать в [`art/sprites`](art/sprites). Фони коридору, кімнат і ліфта малюються кодом у [`client/render.ts`](client/render.ts).
