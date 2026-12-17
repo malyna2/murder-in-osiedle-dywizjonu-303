@@ -1,0 +1,91 @@
+import type { SetId, WeaponId } from './constants.ts';
+
+// ---------- client -> server ----------
+/** e pick up, w/s doors and elevator, q set ability, f fortify, h heal, z/x/c/v weapon slots, 1-9 floor */
+export type Act = 'e' | 'w' | 's' | 'q' | 'f' | 'h' | 'z' | 'x' | 'c' | 'v' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+export type ClientMsg =
+  | { t: 'join'; name: string }
+  | { t: 'color'; color: number }
+  | { t: 'ready'; v: boolean }
+  | { t: 'start' }
+  | { t: 'chat'; text: string }
+  | { t: 'in'; seq: number; l: boolean; r: boolean; s: boolean; a: boolean; acts: Act[] };
+
+// ---------- server -> client ----------
+export interface LobbyPlayer { id: number; name: string; color: number; ready: boolean; state: 'lobby' | 'match' }
+export interface RosterEntry { id: number; name: string; color: number; floor: number }
+export interface ResultEntry { id: number; name: string; color: number; place: number; kills: number; bases: number }
+
+export type ServerMsg =
+  | { t: 'welcome'; id: number }
+  | { t: 'lobby'; players: LobbyPlayer[]; hostId: number; inMatch: boolean; countdown: number | null }
+  | { t: 'chat'; from: string; color: number; text: string }
+  | { t: 'start'; roster: RosterEntry[]; you: number }
+  | { t: 'end'; winner: number | null; results: ResultEntry[] }
+  | { t: 'err'; msg: string }
+  | Snapshot;
+
+export interface ElevState {
+  pos: number; // fractional floor, 1..9
+  state: 'idle' | 'open' | 'closing' | 'moving';
+  dir: -1 | 0 | 1;
+  timer: number; // seconds left of open doors
+  targets: number[]; // floors pressed inside the car
+  calls: number[]; // floors with a pending call
+}
+
+export interface PlayerView {
+  id: number; x: number; z: number; f: 1 | -1; hp: number;
+  o: SetId | null; h: SetId | null; w: WeaponId; stun: boolean; heal: boolean; search: boolean;
+}
+export interface ItemView { id: number; k: string; x: number; z: number }
+export interface BulletView { id: number; x: number; z: number; d: 1 | -1; k: WeaponId }
+export interface BaseView { o: number; x: number; hp: number; mhp: number; lvl: number }
+/** What the next E / Space would act on, so the client can outline it. x is the centre, w/h the size. */
+export interface Target { k: 'item' | 'furn' | 'base' | 'door' | 'shaft'; x: number; w: number; h: number; z?: number }
+export interface FurnView { x: number; t: string; ready: boolean }
+export interface PetView { id: number; x: number; z: number; f: 1 | -1; hp: number }
+
+/** One-shot effect, delivered once to clients that see its location. */
+export interface FxEvent {
+  k: 'swing' | 'shot' | 'empty' | 'hit' | 'metal' | 'core' | 'plateBreak' | 'death' | 'pickup' | 'door' | 'search' |
+    'searchDone' | 'heal' | 'gift' | 'summon' | 'place' | 'plate' | 'ding' | 'btn' | 'coreDestroyed' |
+    'elevOpen' | 'elevClose' | 'elevArrive' | 'ability' | 'bite';
+  x: number; z: number;
+  id?: number; // actor
+  n?: number; // damage / amount
+  w?: WeaponId;
+  f?: 1 | -1;
+  v?: string;
+}
+
+export interface YouState {
+  alive: boolean; eliminated: boolean; respawn: number; hp: number; mhp: number;
+  loc: string; x: number; z: number; vz: number; kb: number; lock: number; f: 1 | -1;
+  canPlace: boolean; stam: number; exh: boolean; rd: number; tgt: Target | null; floors: number;
+  scrap: number; ammo: number; bandage: number; medkit: number; mandarin: number;
+  weapons: WeaponId[]; cur: WeaponId; o: SetId | null; h: SetId | null; set: SetId | null;
+  ability: number; abilityMax: number; // cooldown left / max, -1 if no ability
+  base: { has: boolean; hp: number; mhp: number; lvl: number; floor: number; x: number; loc: string };
+  alarm: number; search: number; searchMax: number; heals: number;
+  kills: number; floor: number;
+}
+
+export interface Snapshot {
+  t: 's';
+  tick: number;
+  ack: number;
+  you: YouState;
+  view: { loc: string; x: number; spec: number | null };
+  players: PlayerView[];
+  pets: PetView[];
+  items: ItemView[];
+  bullets: BulletView[];
+  bases: BaseView[];
+  furn: FurnView[];
+  elev: ElevState;
+  status: [number, number][]; // [playerId, 0 out | 1 alive+base | 2 alive no base | 3 dead respawning]
+  prep: number; // seconds of preparation left
+  clock: number; // match seconds
+  fx: FxEvent[];
+}

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Murder in Osiedle Dywizjonu 303</title>
+<style>
+  :root { --bg:#15182b; --panel:#1f2340; --line:#343a66; --gold:#ffe08a; --txt:#e8eaf6; --mut:#8a90b8; --red:#e8453c; --grn:#5ad25a; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--txt); font:14px/1.4 ui-monospace, Menlo, Consolas, monospace; overflow:hidden; }
+  body { display:flex; align-items:center; justify-content:center; }
+  canvas { image-rendering: pixelated; background:#000; display:none; outline:none; }
+  .screen { position:fixed; inset:0; display:none; align-items:center; justify-content:center; padding:16px; overflow:auto; }
+  .screen.on { display:flex; }
+  .card { background:var(--panel); border:2px solid var(--line); padding:20px 24px; width:min(880px,100%); box-shadow:0 0 0 2px #000, 6px 6px 0 #000; }
+  h1 { margin:0 0 4px; color:var(--gold); font-size:22px; letter-spacing:1px; text-transform:uppercase; }
+  .sub { color:var(--mut); margin:0 0 16px; }
+  label { display:block; color:var(--mut); margin:12px 0 4px; font-size:12px; text-transform:uppercase; }
+  input[type=text] { background:#0d0f1e; color:var(--txt); border:2px solid var(--line); padding:8px 10px; font:inherit; width:100%; }
+  input[type=text]:focus-visible, button:focus-visible, input[type=range]:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+  button { background:var(--gold); color:#1a1a1a; border:0; border-bottom:3px solid #b08a30; padding:9px 16px; font:inherit; font-weight:bold; cursor:pointer; }
+  button:hover { filter:brightness(1.08); } button:active { transform:translateY(2px); border-bottom-width:1px; }
+  button.alt { background:#343a66; color:var(--txt); border-bottom-color:#232748; }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .grid { display:grid; grid-template-columns: 1.4fr 1fr; gap:20px; }
+  @media (max-width:720px){ .grid { grid-template-columns:1fr; } }
+  .players { list-style:none; margin:0; padding:0; border:2px solid var(--line); background:#0d0f1e; min-height:120px; }
+  .players li { display:flex; align-items:center; gap:10px; padding:6px 10px; border-bottom:1px solid var(--line); }
+  .players li:last-child { border:0; }
+  .dot { width:12px; height:12px; border:1px solid #000; flex:none; }
+  .tag { margin-left:auto; font-size:12px; padding:1px 6px; border:1px solid var(--line); color:var(--mut); }
+  .tag.ready { color:#0d0f1e; background:var(--grn); border-color:var(--grn); } .tag.match { color:#0d0f1e; background:var(--red); border-color:var(--red); }
+  .swatches { display:flex; gap:6px; flex-wrap:wrap; }
+  .swatch { width:26px; height:26px; border:2px solid #000; padding:0; cursor:pointer; }
+  .swatch[aria-pressed=true] { outline:2px solid #fff; } .swatch:disabled { opacity:.25; cursor:default; }
+  #chatlog { height:110px; overflow:auto; background:#0d0f1e; border:2px solid var(--line); padding:6px 8px; font-size:13px; }
+  #chatlog b { margin-right:6px; }
+  .msg { margin:8px 0 0; color:var(--gold); min-height:20px; }
+  .help { color:var(--mut); font-size:12px; margin-top:12px; line-height:1.6; }
+  kbd { background:#0d0f1e; border:1px solid var(--line); border-bottom-width:2px; padding:0 5px; color:var(--txt); }
+  .vol { display:grid; grid-template-columns: 70px 1fr; gap:4px 10px; align-items:center; margin-top:12px; font-size:12px; color:var(--mut); }
+  table { width:100%; border-collapse:collapse; margin:12px 0; } td,th { padding:5px 8px; text-align:left; border-bottom:1px solid var(--line); } th { color:var(--mut); font-size:12px; text-transform:uppercase; }
+  .overlay { background:rgba(10,12,24,.82); }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+
+<section id="screen-login" class="screen on">
+  <div class="card" style="width:min(460px,100%)">
+    <h1>Murder in Osiedle Dywizjonu 303</h1>
+    <p class="sub">2D PvP у новорічному блоці. Ліфт, квартири, бази, кувалди.</p>
+    <form id="login">
+      <label for="nick">Нікнейм</label>
+      <input id="nick" type="text" maxlength="16" autocomplete="off" required placeholder="Як тебе звати?">
+      <div class="row" style="margin-top:16px"><button type="submit" id="btn-join">Зайти в лобі</button><span id="conn" class="sub" style="margin:0"></span></div>
+    </form>
+  </div>
+</section>
+
+<section id="screen-lobby" class="screen">
+  <div class="card">
+    <h1>Лобі</h1>
+    <p class="sub" id="lobby-status">Чекаємо гравців (потрібно від 2 до 8).</p>
+    <div class="grid">
+      <div>
+        <ul class="players" id="plist" aria-label="Гравці онлайн"></ul>
+        <label>Колір</label>
+        <div class="swatches" id="swatches" role="group" aria-label="Вибір кольору"></div>
+        <div class="row" style="margin-top:16px">
+          <button id="btn-ready">Готовий</button>
+          <button id="btn-start" class="alt">Старт (хост)</button>
+          <span id="countdown" style="color:var(--gold);font-weight:bold"></span>
+        </div>
+      </div>
+      <div>
+        <label>Чат</label>
+        <div id="chatlog" aria-live="polite"></div>
+        <form id="chatform" class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatin" type="text" maxlength="120" autocomplete="off" placeholder="Повідомлення"><button class="alt" type="submit">OK</button></form>
+        <div class="vol">
+          <span>Загальна</span><input id="vol-master" type="range" min="0" max="100" aria-label="Загальна гучність">
+          <span>Музика</span><input id="vol-music" type="range" min="0" max="100" aria-label="Гучність музики">
+          <span>Ефекти</span><input id="vol-sfx" type="range" min="0" max="100" aria-label="Гучність ефектів">
+        </div>
+      </div>
+    </div>
+    <div class="help">
+      <kbd>A</kbd>/<kbd>D</kbd> рух, <kbd>Shift</kbd> спринт (витрачає стаміну), <kbd>Пробіл</kbd> дія предмета в руці: бити, стріляти, ламати; з порожньою рукою обшукувати, ставити й укріплювати базу,<br>
+      <kbd>E</kbd> підняти предмет з підлоги, <kbd>W</kbd> зайти в двері / викликати ліфт вгору, <kbd>S</kbd> вийти з кімнати / викликати ліфт вниз,
+      <kbd>1</kbd>–<kbd>9</kbd> поверх у ліфті, <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> зброя (рука, кувалда, пістолет, зброя сету),
+      <kbd>H</kbd> лікуватись / мандарин, <kbd>F</kbd> укріпити базу, <kbd>Q</kbd> особливість сету, <kbd>M</kbd> вимкнути звук.
+    </div>
+    <div class="msg" id="lobby-msg"></div>
+  </div>
+</section>
+
+<section id="screen-results" class="screen overlay">
+  <div class="card" style="width:min(560px,100%)">
+    <h1 id="res-title">Матч завершено</h1>
+    <table><thead><tr><th>#</th><th>Гравець</th><th>Кілли</th><th>Бази</th></tr></thead><tbody id="res-body"></tbody></table>
+    <button id="btn-back">Назад у лобі</button>
+  </div>
+</section>
+<script src="client.js" type="module"></script>
+</body>
+</html>

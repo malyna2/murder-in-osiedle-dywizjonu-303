@@ -1,0 +1,25 @@
+{
+  "name": "murder-in-osiedle-dywizjonu-303",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser 2D pixel-art PvP: elevator, rooms, bases, New Year loot. Node.js + WebSocket authoritative server, Canvas client.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/server.js",
+    "dev": "node scripts/build.mjs && node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "pretest": "node scripts/build.mjs",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.12",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
