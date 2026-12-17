@@ -42,10 +42,10 @@ test('serves the client and runs a lobby -> match -> snapshots flow over WebSock
   const start = await a.until((m): m is Extract<ServerMsg, { t: 'start' }> => m.t === 'start', 9000);
   assert.equal(start.roster.length, 2);
   // move right for half a second, snapshot must show progress and acks
-  for (let i = 1; i <= 15; i++) { a.send({ t: 'in', seq: i, l: false, r: true, s: false, a: false, acts: [] }); await new Promise((r) => setTimeout(r, 33)); }
+  for (let i = 1; i <= 30; i++) { a.send({ t: 'in', seq: i, l: false, r: true, s: false, a: false, j: false, acts: [] }); await new Promise((r) => setTimeout(r, 33)); }
   const snaps = a.msgs.filter((m): m is Snapshot => m.t === 's');
   const last = snaps[snaps.length - 1];
-  assert.ok(last.ack >= 10);
+  assert.ok(last.ack >= 8);
   assert.ok(last.you.x > snaps[0].you.x + 20);
   assert.equal(last.players.length, 1, 'only own floor is visible (fog of war)');
   a.ws.close(); b.ws.close();

@@ -10,7 +10,7 @@ export const TEAM_COLORS = ['#e8453c', '#3c8de8'];
 export const TEAM_NAMES = ['Червоні', 'Сині'];
 /** Floors that exist for n players: one floor per player plus the neutral roof on top. */
 export const floorsFor = (n: number): number => Math.min(MAX_FLOORS, Math.max(2, n) + 1);
-export const CORRIDOR_W = 1000;
+export const CORRIDOR_W = 700;
 export const ROOM_W = 480;
 export const CAR_W = 160;
 // Picture: a narrow strip of world in the middle, black UI bars above and below (logical units).
@@ -21,7 +21,7 @@ export const BOT_BAR = 30;
 export const VIEW_H = TOP_BAR + WORLD_H + BOT_BAR;
 export const GROUND_Y = 100; // y of the floor line (feet) inside the world strip
 export const SHAFT_W = 56; // elevator door zone at the left edge of every corridor
-export const DOOR_XS = [150, 320, 490, 660, 830]; // room door centres in the corridor (close together)
+export const DOOR_XS = [170, 262, 354, 446, 538]; // room door centres in the corridor (close together)
 export const DOOR_HW = 14;
 export const ROOMS_PER_FLOOR = DOOR_XS.length;
 export const ROOM_DOOR_X = 240; // the door in the middle of a room
@@ -48,6 +48,8 @@ export const STAM_REGEN = 16; // per second
 export const STAM_REGEN_DELAY = 0.8;
 export const STAM_RESUME = 25; // after running dry, sprint comes back at this level
 export const MANDARIN_STAM = 50;
+export const JUMP_V = 230; // apex about 29 units
+export const JUMP_STAM = 18; // one jump costs this much stamina
 export const GRAVITY = 900; // only for tossed items
 export const MAX_HP = 100;
 export const KB_DECAY = 9;
@@ -87,7 +89,8 @@ export const SANTA_GIFT_CD = 30;
 export const PET_HP = 33;
 export const PET_DMG = 6;
 export const PET_RESPAWN = 30;
-export const ARMOR_PER_PIECE = 0.1;
+/** Shield HP per worn set piece (2 pieces = +50 HP). Regenerates only at own base. */
+export const ARMOR_PER_PIECE_HP = 25;
 
 /** Weapon keys Z X C V: empty hand, sledgehammer, pistol, the weapon of the active set. */
 export const SLOT_KEYS = ['z', 'x', 'c', 'v'] as const;

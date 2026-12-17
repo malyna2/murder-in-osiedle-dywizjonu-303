@@ -1,11 +1,11 @@
-import { DT, KB_DECAY, SPEED, SPRINT_MULT, STAM_DRAIN, STAM_MAX, STAM_REGEN, STAM_REGEN_DELAY, STAM_RESUME } from './constants.ts';
+import { DT, GRAVITY, JUMP_STAM, JUMP_V, KB_DECAY, SPEED, SPRINT_MULT, STAM_DRAIN, STAM_MAX, STAM_REGEN, STAM_REGEN_DELAY, STAM_RESUME } from './constants.ts';
 
-/** Movement state shared by the server (authoritative) and the client (prediction). Walking only, no jumping. */
+/** Movement state shared by the server (authoritative) and the client (prediction). Walk, sprint and jump; sprint and jump cost stamina. */
 export interface MoveState {
   x: number; z: number; vz: number; kb: number; lock: number;
   stam: number; exh: boolean; rd: number; // stamina, "ran dry" flag, regen delay left
 }
-export interface MoveInput { l: boolean; r: boolean; s: boolean }
+export interface MoveInput { l: boolean; r: boolean; s: boolean; j: boolean }
 
 export const freshMove = (x = 0): MoveState => ({ x, z: 0, vz: 0, kb: 0, lock: 0, stam: STAM_MAX, exh: false, rd: 0 });
 
@@ -30,5 +30,16 @@ export function stepMove(s: MoveState, inp: MoveInput, minX: number, maxX: numbe
   s.kb *= Math.exp(-KB_DECAY * dt);
   if (Math.abs(s.kb) < 2) s.kb = 0;
   s.x = Math.min(maxX, Math.max(minX, s.x + dx));
+
+  const grounded = s.z <= 0 && s.vz <= 0;
+  if (grounded && inp.j && !locked && !s.exh && s.stam >= JUMP_STAM) {
+    s.vz = JUMP_V; s.stam -= JUMP_STAM; s.rd = STAM_REGEN_DELAY;
+    if (s.stam <= 0) s.exh = true;
+  }
+  if (s.z > 0 || s.vz > 0) {
+    s.vz -= GRAVITY * dt;
+    s.z += s.vz * dt;
+    if (s.z <= 0) { s.z = 0; s.vz = 0; }
+  }
   return sprint;
 }

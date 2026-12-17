@@ -10,10 +10,10 @@ function setup(n = 2, prep = 0) {
   const parts = Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `P${i + 1}`, color: i, send: (m: ServerMsg) => { (inbox[i] ??= []).push(m); } }));
   const m = new Match(parts, { seed: 42, prep, onEnd: (winner, results) => { ended = { winner, results }; } });
   const seqs = new Map<number, number>();
-  const press = (id: number, acts: Act[] = [], keys: { l?: boolean; r?: boolean; s?: boolean; a?: boolean } = {}, ticks = 1) => {
+  const press = (id: number, acts: Act[] = [], keys: { l?: boolean; r?: boolean; s?: boolean; a?: boolean; j?: boolean } = {}, ticks = 1) => {
     for (let i = 0; i < ticks; i++) {
       const seq = (seqs.get(id) ?? 0) + 1; seqs.set(id, seq);
-      m.input(id, { seq, l: !!keys.l, r: !!keys.r, s: !!keys.s, a: !!keys.a, acts: i === 0 ? acts : [] });
+      m.input(id, { seq, l: !!keys.l, r: !!keys.r, s: !!keys.s, a: !!keys.a, j: !!keys.j, acts: i === 0 ? acts : [] });
       m.step();
     }
   };
@@ -34,19 +34,19 @@ test('floors: one per player plus a neutral roof; snapshots are sent', () => {
   assert.equal(two.m.nFloors, 3);
 });
 
-test('base: Space with an empty hand places it on the own floor only, F fortifies, HP grows linearly', () => {
+test('base: B places it on the own floor only and fortifies, HP grows linearly', () => {
   const { m, press } = setup();
   const p = m.players.get(1)!; p.x = 600;
   p.loc = { t: 'c', f: p.floor === 1 ? 2 : 1, r: 0 };
-  press(1, [], { a: true }); press(1);
+  press(1, ['b']);
   assert.equal(m.bases.has(1), false, 'wrong floor');
   p.loc = { t: 'c', f: p.floor, r: 0 };
-  press(1, [], { a: true }); press(1);
+  press(1, ['b']);
   assert.equal(m.bases.has(1), true);
   const b = m.bases.get(1)!;
   assert.equal(b.mhp, 150);
   p.scrap = 3; p.x = b.x + 20;
-  press(1, ['f']); press(1, ['f']);
+  press(1, ['b']); press(1, ['b']);
   assert.equal(p.scrap, 1);
   assert.equal(b.lvl, 2); assert.equal(b.mhp, 150 + 2 * 40); assert.equal(b.hp, b.mhp);
 });
@@ -54,8 +54,8 @@ test('base: Space with an empty hand places it on the own floor only, F fortifie
 test('base can stand in a room too', () => {
   const { m, press } = setup();
   const p = m.players.get(1)!;
-  p.loc = { t: 'r', f: p.floor, r: 1 }; p.x = 100; // among the furniture: Space would search, F places the base
-  press(1, ['f']);
+  p.loc = { t: 'r', f: p.floor, r: 1 }; p.x = 100; // among the furniture: B still places the base
+  press(1, ['b']);
   const b = m.bases.get(1)!;
   assert.ok(b && b.lk === `r${p.floor}-1`);
   // an intruder in that room hits it
@@ -67,14 +67,14 @@ test('base can stand in a room too', () => {
   assert.ok(p.alarm > 0, 'owner is alarmed');
 });
 
-test('rooms: W enters at the door, Space searches furniture, loot falls to the floor and E picks it up, S leaves', () => {
+test('rooms: F enters at the door, F searches furniture, loot falls to the floor and E picks it up, F leaves', () => {
   const { m, press, idle, inbox } = setup();
   const p = m.players.get(1)!; p.x = DOOR_XS[2]; p.loc = { t: 'c', f: p.floor, r: 0 };
-  press(1, ['w']);
+  press(1, ['f']);
   assert.equal(p.loc.t, 'r');
   assert.equal(p.x, ROOM_DOOR_X, 'door is in the middle');
   p.x = FURN_SLOTS[0].x;
-  press(1, [], { a: true }); press(1);
+  press(1, ['f']);
   assert.ok(p.searchT > 0);
   idle(30 * 3);
   assert.ok(inbox[0].some((x) => x.t === 's' && x.fx.some((e) => e.k === 'searchDone')), 'search finished');
@@ -89,7 +89,7 @@ test('rooms: W enters at the door, Space searches furniture, loot falls to the f
   p.x = it.x; press(1, ['e']);
   assert.ok(!m.items.includes(it), 'picked up with E');
   p.x = ROOM_DOOR_X;
-  press(1, ['s']);
+  press(1, ['f']);
   assert.equal(p.loc.t, 'c');
 });
 
@@ -102,8 +102,8 @@ test('items do not stack on loot and only E picks them up; death scatters the in
   assert.equal(a.scrap, 0, 'walking over an item does not pick it up');
   press(1, ['e']);
   assert.equal(a.scrap, 1);
-  b.loc = { t: 'c', f: b.floor, r: 0 }; b.x = 800; press(2, ['f']); // a base keeps the match going
-  b.x = 900; b.scrap = 8; b.medkit = 2;
+  b.loc = { t: 'c', f: b.floor, r: 0 }; b.x = 600; press(2, ['b']); // a base keeps the match going
+  b.x = 620; b.scrap = 8; b.medkit = 2;
   m.damagePlayer(b, 500, a, 0);
   idle(30);
   const dropped = m.items.filter((i) => i.noPickBy === b.id && (i.k === 'scrap' || i.k === 'medkit'));
@@ -117,15 +117,15 @@ test('elevator ride with W / S: call, enter, choose a floor, leave at the roof',
   const { m, press, idle } = setup(3);
   const a = m.players.get(1)!;
   a.x = 30; a.loc = { t: 'c', f: 1, r: 0 };
-  press(1, ['w']);                 // car is parked here: it opens
+  press(1, ['f']);                 // car is parked here: it opens
   idle(5);
   assert.equal(m.elev.state, 'open');
-  press(1, ['w']);                 // step in
+  press(1, ['f']);                 // step in
   assert.equal(a.loc.t, 'e');
   press(1, ['4']);                 // the roof
   for (let i = 0; i < 30 * 20 && !(m.elev.state === 'open' && m.elev.floor === 4); i++) idle(1);
   assert.equal(m.elev.floor, 4);
-  press(1, ['s']);
+  press(1, ['f']);
   assert.deepEqual([a.loc.t, a.loc.f], ['c', 4]);
 });
 
@@ -211,14 +211,14 @@ test('bases: sledgehammer breaks the core; no base = elimination and win', () =>
   const a = m.players.get(1)!, b = m.players.get(2)!;
   const f = b.floor;
   a.loc = b.loc = { t: 'c', f, r: 0 };
-  b.x = 800; press(2, [], { a: true }); press(2);
-  b.scrap = 4; press(2, ['f']); press(2, ['f']);
+  b.x = 600; press(2, ['b']);
+  b.scrap = 4; press(2, ['b']); press(2, ['b']);
   assert.equal(m.bases.get(2)!.lvl, 2);
-  b.x = 1000; // owner leaves
-  a.x = 780; a.weapons.add('sledge'); a.cur = 'sledge'; a.face = 1;
-  for (let i = 0; i < 40 && m.bases.has(2); i++) { a.x = 780; press(1, [], { a: true }, 30); }
+  b.x = 625; // owner leaves
+  a.x = 580; a.weapons.add('sledge'); a.cur = 'sledge'; a.face = 1;
+  for (let i = 0; i < 40 && m.bases.has(2); i++) { a.x = 580; press(1, [], { a: true }, 30); }
   assert.equal(m.bases.has(2), false, 'core destroyed');
-  b.hp = 1; b.x = 1000;
+  b.hp = 1; b.x = 625;
   m.damagePlayer(b, 50, a, 0);
   idle(2);
   assert.equal(b.eliminated, true);
@@ -229,7 +229,7 @@ test('bases: sledgehammer breaks the core; no base = elimination and win', () =>
 test('respawn at the base after death while the base stands', () => {
   const { m, press, idle } = setup(2, 0);
   const a = m.players.get(1)!, b = m.players.get(2)!;
-  b.loc = { t: 'c', f: b.floor, r: 0 }; b.x = 600; press(2, [], { a: true }); press(2);
+  b.loc = { t: 'c', f: b.floor, r: 0 }; b.x = 600; press(2, ['b']);
   assert.ok(m.bases.has(2));
   m.damagePlayer(b, 500, a, 0);
   assert.equal(b.alive, false);
@@ -255,7 +255,7 @@ test('set bonuses: snowman gets snowballs, santa spawns a gift, reindeer summons
   assert.equal(a.pet, null);
 });
 
-test('picking up 2 pieces of one set activates it; armor reduces damage', () => {
+test('picking up 2 pieces of one set activates it; armor is a shield that soaks damage', () => {
   const { m, press } = setup(2, 0);
   const a = m.players.get(1)!;
   a.x = 500; a.loc = { t: 'c', f: a.floor, r: 0 };
@@ -263,22 +263,28 @@ test('picking up 2 pieces of one set activates it; armor reduces damage', () => 
   press(1, ['e']); press(1, ['e']);
   assert.equal(a.set, 'ginger');
   assert.ok(a.effWeapons().includes('cane'));
+  assert.equal(a.armorHp, 50);
   m.damagePlayer(a, 20, null, 0);
-  assert.equal(a.hp, 100 - 16);
+  assert.equal(a.hp, 100);
+  assert.equal(a.armorHp, 30);
+  m.damagePlayer(a, 40, null, 0);
+  assert.equal(a.armorHp, 0);
+  assert.equal(a.hp, 90);
+  assert.equal(a.set, 'ginger'); // effects remain
 });
 
-test('Space opens doors and works the elevator too', () => {
+test('F opens doors and works the elevator', () => {
   const { m, press, idle } = setup(2, 0);
   const a = m.players.get(1)!;
   a.loc = { t: 'c', f: a.floor, r: 0 }; a.x = DOOR_XS[1];
-  press(1, [], { a: true }); press(1);
+  press(1, ['f']);
   assert.equal(a.loc.t, 'r');
-  press(1, [], { a: true }); press(1);
+  press(1, ['f']);
   assert.equal(a.loc.t, 'c');
   a.x = 30; a.loc = { t: 'c', f: 1, r: 0 };
-  press(1, [], { a: true }); press(1); idle(5);
+  press(1, ['f']); idle(5);
   assert.equal(m.elev.state, 'open');
-  press(1, [], { a: true }); press(1);
+  press(1, ['f']);
   assert.equal(a.loc.t, 'e');
 });
 
@@ -309,4 +315,22 @@ test('2v2: four players, two teams, no friendly fire, the match ends when one te
   assert.ok(box.ended, 'match ended');
   const winners = box.ended!.results.filter((r) => r.place === 1).map((r) => r.id).sort();
   assert.deepEqual(winners, [a.id, mate.id].sort());
+});
+
+test('2v2: the team shares one base; any member fortifies it; destroyed = both lose respawn', () => {
+  const parts = [1, 2, 3, 4].map((id, i) => ({ id, name: `P${id}`, color: i, send: (_m: ServerMsg) => {} }));
+  const m = new Match(parts, { seed: 7, prep: 0, teams: true, onEnd: () => {} });
+  const ps = [...m.players.values()];
+  const a = ps.find((p) => p.team === 0)!; const mate = ps.find((p) => p.team === 0 && p !== a)!;
+  const foe = ps.find((p) => p.team === 1)!;
+  const inp = (p: typeof a, acts: Act[]) => { m.input(p.id, { seq: (p.lastSeq ?? 0) + 1, l: false, r: false, s: false, a: false, j: false, acts }); m.step(); };
+  const before = [...m.bases.values()].filter((b) => m.members(b.key).includes(a)).length;
+  a.loc = { t: 'c', f: a.floor, r: 0 }; a.x = 600; inp(a, ['b']);
+  mate.loc = { t: 'c', f: a.floor, r: 0 }; mate.x = 610; mate.scrap = 2; inp(mate, ['b']);
+  const mine = [...m.bases.values()].filter((b) => m.members(b.key).includes(a));
+  assert.equal(mine.length, 1, `one shared base (had ${before})`);
+  assert.equal(mine[0].lvl, 1, 'teammate fortified it');
+  assert.ok(m.members(mine[0].key).includes(mate));
+  foe.x = 600; foe.loc = a.loc; m.damagePlayer(a, 30, foe, 0);
+  assert.equal(m.baseOf(a), m.baseOf(mate));
 });

@@ -231,7 +231,7 @@ function drawHeld(c: CanvasRenderingContext2D, w: WeaponId, x: number, y: number
 }
 
 function drawPlayer(c: CanvasRenderingContext2D, p: DrawPlayer, camX: number, t: number): void {
-  const x = q2(p.x - camX); const feet = GROUND_Y;
+  const x = q2(p.x - camX); const feet = GROUND_Y - p.z;
   const col = PLAYER_COLORS[p.color % PLAYER_COLORS.length];
   c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(x - 6, GROUND_Y - 1, 12, 2);
   rect(c, x - 5, GROUND_Y, 10, 1, p.team >= 0 ? TEAM_COLORS[p.team % 2] : col);
@@ -468,7 +468,7 @@ function drawEntities(c: CanvasRenderingContext2D, f: Frame, camX: number): void
   f.fx.draw(c, camX);
 }
 
-/** White outline around whatever E / Space / W / S will act on, like the target frame in The Escapists. */
+/** White outline around whatever E / F will act on, like the target frame in The Escapists. */
 function drawTarget(c: CanvasRenderingContext2D, f: Frame): void {
   const t = f.snap.you.tgt; const loc = f.snap.view.loc;
   if (!t || !f.snap.you.alive || loc[0] === 'e') return;
@@ -489,7 +489,7 @@ function drawTarget(c: CanvasRenderingContext2D, f: Frame): void {
 function drawWorldOverlay(c: CanvasRenderingContext2D, f: Frame): void {
   const s = f.snap; const y = s.you;
   if (f.hint) wtext(c, f.hint, VIEW_W / 2, WORLD_H - 5, '#fff6b0', 'center', 6.5);
-  if (y.canPlace && y.tgt?.k !== 'base') wtext(c, '[F] Поставити базу тут', VIEW_W / 2, WORLD_H - 13, '#9affc0', 'center', 5);
+  if (y.canPlace && y.tgt?.k !== 'base') wtext(c, '[B] Поставити базу тут', VIEW_W / 2, WORLD_H - 13, '#9affc0', 'center', 5);
   if (y.alarm > 0 && Math.floor(f.time * 4) % 2) {
     c.save(); c.strokeStyle = 'rgba(255,40,40,0.75)'; c.lineWidth = 3; c.strokeRect(1.5, 1.5, VIEW_W - 3, WORLD_H - 3); c.restore();
   }
@@ -518,11 +518,22 @@ function hearts(c: CanvasRenderingContext2D, x: number, y: number, hp: number): 
   }
 }
 
+function shields(c: CanvasRenderingContext2D, x: number, y: number, hp: number, max: number): void {
+  for (let i = 0; i < Math.round(max / 12.5); i++) {
+    const full = hp >= (i + 1) * 12.5 - 0.01; const part = !full && hp > i * 12.5;
+    rect(c, x + i * 9, y, 8, 8, '#000');
+    rect(c, x + i * 9 + 0.5, y + 0.5, 7, 7, '#1e2a3c');
+    if (full || part) rect(c, x + i * 9 + 0.5, y + 0.5, full ? 7 : 3.5, 7, '#5aa8ff');
+    if (full) rect(c, x + i * 9 + 1.5, y + 1.5, 1.5, 3, '#cfe8ff');
+  }
+}
+
 function drawTopBar(c: CanvasRenderingContext2D, f: Frame): void {
   const s = f.snap; const y = s.you;
   rect(c, 0, 0, VIEW_W, TOP_BAR - 0.5, '#0a0b12');
   hearts(c, 4, 3, y.hp);
   wtext(c, String(Math.ceil(y.hp)), 78, 9.5, '#ff9a95', 'left', 5);
+  if (y.armorMax > 0) shields(c, 96, 2.5, y.armor, y.armorMax);
   // stamina
   const flash = y.exh && Math.floor(f.time * 5) % 2;
   rect(c, 4, 13, 74, 6, '#000'); rect(c, 4.5, 13.5, 73, 5, '#1c2a1c');
@@ -592,7 +603,7 @@ function drawBottomBar(c: CanvasRenderingContext2D, f: Frame): void {
   cons('H', 'item_medkit', y.medkit, ITEM_MAX.medkit);
   cons('H', 'item_mandarin', y.mandarin, ITEM_MAX.mandarin);
   x += 4;
-  slot('F', y.scrap > 0, false, `${y.scrap}/${ITEM_MAX.scrap}`, (cx, cy) => { sprite(c, 'item_scrap', cx, cy - 2, false, 0, 1); });
+  slot('B', y.scrap > 0, false, `${y.scrap}/${ITEM_MAX.scrap}`, (cx, cy) => { sprite(c, 'item_scrap', cx, cy - 2, false, 0, 1); });
   slot('', y.ammo > 0, false, `${y.ammo}/${AMMO_MAX}`, (cx, cy) => { sprite(c, 'item_ammo', cx, cy - 2, false, 0, 1.2); });
   x += 4;
   slot('', !!y.o, false, '', (cx, cy) => { setPieceIcon(c, y.o ?? 'santa', 'outfit', cx, cy - 1); });
