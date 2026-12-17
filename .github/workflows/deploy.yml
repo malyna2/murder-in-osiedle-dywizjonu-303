@@ -1,0 +1,83 @@
+name: Deploy to Azure
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RESOURCE_GROUP: murder-osiedle-rg
+  APP_NAME: murder-osiedle-303
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      # ws is not bundled into dist/server.js, so ship the production node_modules too
+      - name: Package
+        run: |
+          NODE_ENV=production npm run build
+          npm prune --omit=dev
+          zip -qr app.zip dist node_modules package.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: app.zip
+          retention-days: 7
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    concurrency:
+      group: deploy-azure
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy
+        run: >
+          az webapp deploy
+          --resource-group "$RESOURCE_GROUP"
+          --name "$APP_NAME"
+          --src-path app.zip
+          --type zip
+
+      - name: Smoke check
+        run: |
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "https://$APP_NAME.azurewebsites.net/")
+            [ "$code" = "200" ] && echo "OK $code" && exit 0
+            sleep 10
+          done
+          echo "Site did not return 200"; exit 1
