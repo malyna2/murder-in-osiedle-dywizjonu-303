@@ -7,7 +7,7 @@ import { Fx } from './fx.ts';
 import { drawFrame } from './render.ts';
 import type { DrawPlayer, Frame } from './render.ts';
 
-interface Pending { seq: number; l: boolean; r: boolean; s: boolean }
+interface Pending { seq: number; l: boolean; r: boolean; s: boolean; j: boolean }
 interface Stamped { s: Snapshot; at: number }
 const INTERP_MS = 100;
 
@@ -23,7 +23,8 @@ export class ClientGame {
   keys = new Set<string>();
   pressed: Act[] = [];
   mouseDown = false;
-  private tapA = false; // a tap shorter than one 30 Hz tick still counts as one tick of Space
+  private tapJ = false; // a tap shorter than one 30 Hz tick still counts as one tick of Space (jump)
+  private tapA = false; // same for a quick left click
   seq = 0;
   pending: Pending[] = [];
   me: MoveState & { f: 1 | -1; loc: string } = { ...freshMove(), f: 1, loc: '' };
@@ -54,9 +55,9 @@ export class ClientGame {
   keyDown(code: string, repeat: boolean): void {
     this.keys.add(code);
     if (repeat) return;
-    if (code === 'Space' || code === 'KeyJ') this.tapA = true;
+    if (code === 'Space') this.tapJ = true;
     const map: Record<string, Act> = {
-      KeyE: 'e', KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyQ: 'q', KeyF: 'f', KeyH: 'h',
+      KeyE: 'e', KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyQ: 'q', KeyF: 'f', KeyB: 'b', KeyH: 'h',
       KeyZ: 'z', KeyX: 'x', KeyC: 'c', KeyV: 'v',
     };
     if (map[code]) this.pressed.push(map[code]);
@@ -66,23 +67,26 @@ export class ClientGame {
   keyUp(code: string): void { this.keys.delete(code); }
   private held() {
     const k = this.keys;
-    return { l: k.has('KeyA') || k.has('ArrowLeft'), r: k.has('KeyD') || k.has('ArrowRight'), s: k.has('ShiftLeft') || k.has('ShiftRight'), a: k.has('Space') || k.has('KeyJ') || this.mouseDown || this.tapA };
+    return { l: k.has('KeyA') || k.has('ArrowLeft'), r: k.has('KeyD') || k.has('ArrowRight'), s: k.has('ShiftLeft') || k.has('ShiftRight'), a: this.mouseDown || this.tapA, j: k.has('Space') || this.tapJ };
   }
 
   /** One fixed 30 Hz input frame: predict locally and send to the server. */
   private inputTick(): void {
     if (!this.latest) return;
     const h = this.held();
-    this.tapA = false;
+    this.tapA = false; this.tapJ = false;
     const acts = this.pressed.splice(0, 4);
     const seq = ++this.seq;
-    this.send({ t: 'in', seq, l: h.l, r: h.r, s: h.s, a: h.a, acts });
+    this.send({ t: 'in', seq, l: h.l, r: h.r, s: h.s, a: h.a, j: h.j, acts });
     if (this.latest.you.alive) {
       const [mn, mx] = boundsOf(this.me.loc);
       this.prevX = this.me.x;
+      const wasAir = this.me.z > 0; const vz0 = this.me.vz;
       stepMove(this.me, h, mn, mx);
+      if (!wasAir && this.me.vz > 0 && vz0 <= 0) this.audio.play('jump', 0, 1);
+      else if (wasAir && this.me.z <= 0) this.audio.play('land', 0, 1);
       if (h.r && !h.l && this.me.lock <= 0) this.me.f = 1; else if (h.l && !h.r && this.me.lock <= 0) this.me.f = -1;
-      this.pending.push({ seq, l: h.l, r: h.r, s: h.s });
+      this.pending.push({ seq, l: h.l, r: h.r, s: h.s, j: h.j });
       if (this.pending.length > 90) this.pending.shift();
     }
   }
@@ -246,15 +250,14 @@ export class ClientGame {
   private hint(): string {
     const s = this.latest!; const y = s.you; if (!y.alive) return '';
     const loc = s.view.loc;
-    if (loc[0] === 'e') return s.elev.state === 'open' ? '[Пробіл] Вийти з ліфта' : 'Цифри 1–9: обери поверх';
+    if (loc[0] === 'e') return s.elev.state === 'open' ? '[F] Вийти з ліфта' : 'Цифри 1–9: обери поверх';
     const t = y.tgt;
-    if (!t) return '';
+    if (!t) return y.canFort ? '[B] Укріпити базу (1 брухт)' : '';
     switch (t.k) {
       case 'item': return '[E] Підняти';
-      case 'furn': return '[Пробіл] Обшукати';
-      case 'base': return y.base.has ? '[Пробіл] Укріпити (1 брухт)' : '[Пробіл] Поставити базу';
-      case 'door': return loc[0] === 'r' ? '[Пробіл] Вийти' : '[Пробіл] Увійти';
-      case 'shaft': return s.elev.state === 'open' && Math.round(s.elev.pos) === Number(loc.slice(1)) ? '[Пробіл] Зайти в ліфт' : '[Пробіл] Викликати ліфт   [W] вгору  [S] вниз';
+      case 'furn': return '[F] Обшукати';
+      case 'door': return loc[0] === 'r' ? '[F] Вийти' : '[F] Увійти';
+      case 'shaft': return s.elev.state === 'open' && Math.round(s.elev.pos) === Number(loc.slice(1)) ? '[F] Зайти в ліфт' : '[F] Викликати ліфт   [W] вгору  [S] вниз';
     }
     return '';
   }

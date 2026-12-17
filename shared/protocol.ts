@@ -1,8 +1,8 @@
 import type { Mode, SetId, WeaponId } from './constants.ts';
 
 // ---------- client -> server ----------
-/** e pick up, w/s doors and elevator, q set ability, f fortify, h heal, z/x/c/v weapon slots, 1-9 floor */
-export type Act = 'e' | 'w' | 's' | 'q' | 'f' | 'h' | 'z' | 'x' | 'c' | 'v' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+/** e pick up, f use (doors, elevator, search), w/s call the elevator up/down, b place or fortify the base, q set ability, h heal, z/x/c/v weapon slots, 1-9 floor */
+export type Act = 'e' | 'w' | 's' | 'b' | 'q' | 'f' | 'h' | 'z' | 'x' | 'c' | 'v' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 export type ClientMsg =
   | { t: 'join'; name: string }
   | { t: 'color'; color: number }
@@ -10,7 +10,7 @@ export type ClientMsg =
   | { t: 'start' }
   | { t: 'mode'; mode: Mode }
   | { t: 'chat'; text: string }
-  | { t: 'in'; seq: number; l: boolean; r: boolean; s: boolean; a: boolean; acts: Act[] };
+  | { t: 'in'; seq: number; l: boolean; r: boolean; s: boolean; a: boolean; j: boolean; acts: Act[] };
 
 // ---------- server -> client ----------
 export interface LobbyPlayer { id: number; name: string; color: number; ready: boolean; state: 'lobby' | 'match' }
@@ -63,7 +63,7 @@ export interface FxEvent {
 export interface YouState {
   alive: boolean; eliminated: boolean; respawn: number; hp: number; mhp: number;
   loc: string; x: number; z: number; vz: number; kb: number; lock: number; f: 1 | -1;
-  canPlace: boolean; stam: number; exh: boolean; rd: number; tgt: Target | null; floors: number;
+  armor: number; armorMax: number; canPlace: boolean; canFort: boolean; stam: number; exh: boolean; rd: number; tgt: Target | null; floors: number;
   scrap: number; ammo: number; bandage: number; medkit: number; mandarin: number;
   weapons: WeaponId[]; cur: WeaponId; o: SetId | null; h: SetId | null; set: SetId | null;
   ability: number; abilityMax: number; // cooldown left / max, -1 if no ability

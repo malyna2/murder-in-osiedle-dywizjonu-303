@@ -1,5 +1,5 @@
 import {
-  AIRDROP_EVERY, AMMO_MAX, ARMOR_PER_PIECE, CAR_W, CORE_HP, CORE_HW, CORRIDOR_W, DOOR_HW, DOOR_XS, DT, FORTIFY_HP, FURN_DEF,
+  AIRDROP_EVERY, AMMO_MAX, ARMOR_PER_PIECE_HP, CAR_W, CORE_HP, CORE_HW, CORRIDOR_W, DOOR_HW, DOOR_XS, DT, FORTIFY_HP, FURN_DEF,
   FURN_SLOTS, GRAVITY, ITEM_MAX, ITEM_REACH, MANDARIN_STAM, MAX_FORT, MAX_HP, MEDKIT_MAX, MIDNIGHT_AT, PET_DMG, PET_HP,
   PET_RESPAWN, PLAYER_H, PLAYER_HW, PREP_TIME, RESPAWN_TIME, ROOMS_PER_FLOOR, ROOM_DOOR_HW, ROOM_DOOR_X, ROOM_W, SANTA_GIFT_CD,
   SET_IDS, SHAFT_W, SLOT_KEYS, STAM_MAX, WEAPONS, floorsFor, parseSetPiece,
@@ -18,12 +18,12 @@ export interface Loc { t: LocT; f: number; r: number }
 export const locKey = (l: Loc): string => (l.t === 'c' ? `c${l.f}` : l.t === 'r' ? `r${l.f}-${l.r}` : 'e');
 const corridor = (f: number): Loc => ({ t: 'c', f, r: 0 });
 
-interface Held { l: boolean; r: boolean; s: boolean; a: boolean }
+interface Held { l: boolean; r: boolean; s: boolean; a: boolean; j: boolean }
 interface InputMsg extends Held { seq: number; acts: Act[] }
 
 interface Pet { hp: number; x: number; z: number; f: 1 | -1; cd: number }
 /** A base is a single core in the owner's corridor or one of their rooms. Fortifying only raises its HP. */
-interface Base { owner: number; floor: number; loc: Loc; lk: string; x: number; hp: number; mhp: number; lvl: number }
+interface Base { key: number; owner: number; floor: number; loc: Loc; lk: string; x: number; hp: number; mhp: number; lvl: number }
 interface Item { id: number; loc: string; k: string; x: number; z: number; vx: number; vz: number; born: number; noPick: number; noPickBy: number }
 interface Furn { x: number; t: string; readyAt: number; busy: boolean }
 interface Bullet { id: number; loc: string; x: number; z: number; d: 1 | -1; w: WeaponId; owner: number; dist: number }
@@ -33,7 +33,7 @@ export interface MatchOptions { seed?: number; prep?: number; teams?: boolean; o
 
 class P {
   loc: Loc; x = 0; z = 0; vz = 0; kb = 0; lock = 0; face: 1 | -1 = 1;
-  stam = STAM_MAX; exh = false; rd = 0; prevA = false; team = -1;
+  stam = STAM_MAX; exh = false; rd = 0; team = -1;
   hp = MAX_HP; alive = true; eliminated = false; respawnAt = 0; connected = true;
   scrap = 0; ammo = 0; bandage = 0; medkit = 0; mandarin = 0;
   weapons = new Set<WeaponId>(['fist']); cur: WeaponId = 'fist';
@@ -41,12 +41,14 @@ class P {
   atkCd = 0; abilityCd = 0; healT = 0; healAmt = 0; searchT = 0; searchMax = 2.5; searchFurn: Furn | null = null;
   stun = 0; alarm = 0;
   pet: Pet | null = null; petRespawnAt = 0;
-  queue: InputMsg[] = []; held: Held = { l: false, r: false, s: false, a: false }; lastSeq = 0;
+  queue: InputMsg[] = []; held: Held = { l: false, r: false, s: false, a: false, j: false }; lastSeq = 0;
   kills = 0; bases = 0; place = 0; spec = 0;
   constructor(public id: number, public name: string, public color: number, public floor: number, public send: (m: ServerMsg) => void) {
     this.loc = corridor(floor);
   }
   get set(): SetId | null { return this.outfit && this.outfit === this.hat ? this.outfit : null; }
+  armorHp = 0;
+  get armorMax(): number { return this.armor * ARMOR_PER_PIECE_HP; }
   get armor(): number { return (this.outfit ? 1 : 0) + (this.hat ? 1 : 0); }
   effWeapons(): WeaponId[] {
     const w: WeaponId[] = [...this.weapons];
@@ -94,7 +96,7 @@ export class Match {
     const floors = this.shuffle(Array.from({ length: this.nFloors - 1 }, (_, i) => i + 1));
     parts.slice(0, 8).forEach((p, i) => {
       const pl = new P(p.id, p.name, p.color, floors[i], p.send);
-      pl.x = 300 + this.rng() * 700;
+      pl.x = 150 + this.rng() * (CORRIDOR_W - 300);
       this.players.set(p.id, pl);
     });
     if (opts.teams) [...this.shuffle([...this.players.values()])].forEach((pl, i) => { pl.team = i % 2; });
@@ -166,6 +168,11 @@ export class Match {
 
   private fx(loc: string, e: FxEvent): void { this.events.push({ ...e, loc }); }
 
+  /** One base per player, or one shared by both teammates in 2v2. */
+  private bkey(p: P): number { return p.team >= 0 ? 1000 + p.team : p.id; }
+  baseOf(p: P): Base | undefined { return this.bases.get(this.bkey(p)); }
+  members(key: number): P[] { return [...this.players.values()].filter((q) => this.bkey(q) === key); }
+
   /** In 2v2 teammates never hurt each other or each other's bases. */
   private allied(a: P | undefined | null, b: P | undefined | null): boolean { return !!a && !!b && a !== b && a.team >= 0 && a.team === b.team; }
 
@@ -178,7 +185,7 @@ export class Match {
   input(id: number, m: InputMsg): void {
     const p = this.players.get(id);
     if (!p || p.eliminated) return;
-    if (p.queue.length < 6) p.queue.push({ seq: m.seq | 0, l: !!m.l, r: !!m.r, s: !!m.s, a: !!m.a, acts: (m.acts ?? []).slice(0, 4) });
+    if (p.queue.length < 6) p.queue.push({ seq: m.seq | 0, l: !!m.l, r: !!m.r, s: !!m.s, a: !!m.a, j: !!m.j, acts: (m.acts ?? []).slice(0, 4) });
   }
 
   disconnect(id: number): void {
@@ -190,7 +197,7 @@ export class Match {
       this.dropLoot(p);
       this.eliminate(p);
     }
-    this.bases.delete(id);
+    if (!this.members(this.bkey(p)).some((q) => q.connected)) this.bases.delete(this.bkey(p));
   }
 
   // ---------- simulation ----------
@@ -223,7 +230,7 @@ export class Match {
 
     if (!p.alive) {
       p.queue.length = 0;
-      const b = this.bases.get(p.id);
+      const b = this.baseOf(p);
       if (b && this.time >= p.respawnAt) this.respawn(p, b);
       return;
     }
@@ -231,11 +238,12 @@ export class Match {
     // inputs: normally one per tick, catch up when the queue is backed up
     let msg = p.queue.shift();
     if (p.queue.length > 2) msg = p.queue.shift();
-    if (msg) { p.held = { l: msg.l, r: msg.r, s: msg.s, a: msg.a }; p.lastSeq = msg.seq; }
+    if (msg) { p.held = { l: msg.l, r: msg.r, s: msg.s, a: msg.a, j: msg.j }; p.lastSeq = msg.seq; }
     const [mn, mx] = bounds(p.loc);
-    if (p.searchT > 0 && (p.held.l || p.held.r)) this.cancelSearch(p);
+    if (p.searchT > 0 && (p.held.l || p.held.r || p.held.j)) this.cancelSearch(p);
     if (p.searchT > 0) p.lock = Math.max(p.lock, DT * 2);
     stepMove(p, p.held, mn, mx);
+    if (p.z > 0) { /* airborne: no interaction until landing */ }
     if (p.lock <= 0 || p.searchT <= 0) {
       if (p.held.r && !p.held.l) p.face = 1;
       else if (p.held.l && !p.held.r) p.face = -1;
@@ -247,19 +255,18 @@ export class Match {
       p.searchT -= DT;
       if (p.searchT <= 0) this.finishSearch(p);
     }
+    if (p.armorHp < p.armorMax) {
+      const b = this.baseOf(p);
+      if (b && b.lk === locKey(p.loc) && Math.abs(p.x - b.x) < 90) p.armorHp = Math.min(p.armorMax, p.armorHp + 20 * DT);
+    }
     if (p.healT > 0) {
       p.healT -= DT;
       if (p.healT <= 0 && p.healAmt > 0) { p.hp = Math.min(MAX_HP, p.hp + p.healAmt); p.healAmt = 0; this.fx(locKey(p.loc), { k: 'heal', x: p.x, z: 0, id: p.id, n: 0 }); }
     }
 
-    // Space: an empty hand interacts, any weapon or tool attacks
-    const pressed = p.held.a && !p.prevA; p.prevA = p.held.a;
+    // LMB: attack with whatever is in hand (fist, tool or gun)
     const free = p.healT <= 0 && p.searchT <= 0 && p.lock <= 0.0001;
-    if (p.curWeapon() === 'fist' && this.handUse(p, false)) {
-      if (pressed && free) this.handUse(p, true);
-    } else if (pressed && free && this.doorAt(p) && this.vertical(p, 'any')) {
-      p.atkCd = 0.4; // Space also opens doors, so the same press must not swing the weapon
-    } else if (p.held.a && p.atkCd <= 0 && free && this.prepLeft <= 0) this.attack(p);
+    if (p.held.a && p.atkCd <= 0 && free && this.prepLeft <= 0) this.attack(p);
   }
 
   private respawn(p: P, b: Base): void {
@@ -276,8 +283,9 @@ export class Match {
     if (!p.alive || this.ended) return;
     if (a === 'e') this.pickUp(p);
     else if (a === 'w' || a === 's') this.vertical(p, a === 'w' ? 'up' : 'down');
+    else if (a === 'f') this.use(p);
+    else if (a === 'b') this.baseAct(p);
     else if (a === 'q') this.ability(p);
-    else if (a === 'f') this.fortify(p);
     else if (a === 'h') this.heal(p);
     else if (a === 'z' || a === 'x' || a === 'c' || a === 'v') {
       const w = p.slot(a);
@@ -351,7 +359,7 @@ export class Match {
   /** Where a base may stand: own floor, corridor or room, away from doors and from other bases. */
   private canPlace(p: P, x = p.x): boolean {
     const l = p.loc;
-    if (this.bases.has(p.id) || this.hasLostBase(p) || (l.t !== 'c' && l.t !== 'r') || l.f !== p.floor) return false;
+    if (this.baseOf(p) || this.hasLostBase(p) || (l.t !== 'c' && l.t !== 'r') || !this.members(this.bkey(p)).some((q) => q.floor === l.f)) return false;
     if (l.t === 'c') {
       if (x < SHAFT_W + 50 || x > CORRIDOR_W - 60 || DOOR_XS.some((d) => Math.abs(d - x) < 30)) return false;
     } else if (x < 30 || x > ROOM_W - 30 || Math.abs(x - ROOM_DOOR_X) < 40) return false;
@@ -361,57 +369,61 @@ export class Match {
   }
 
   private placeBase(p: P, x = p.x): void {
-    this.bases.set(p.id, { owner: p.id, floor: p.floor, loc: { ...p.loc }, lk: locKey(p.loc), x, hp: CORE_HP, mhp: CORE_HP, lvl: 0 });
+    this.bases.set(this.bkey(p), { key: this.bkey(p), owner: p.id, floor: p.loc.f, loc: { ...p.loc }, lk: locKey(p.loc), x, hp: CORE_HP, mhp: CORE_HP, lvl: 0 });
     this.fx(locKey(p.loc), { k: 'place', x, z: 0, id: p.id, v: 'core' });
   }
 
   private autoPlaceBases(): void {
     for (const p of this.players.values()) {
-      if (p.eliminated || this.bases.has(p.id)) continue;
+      if (p.eliminated || this.baseOf(p)) continue;
       if (this.canPlace(p)) { this.placeBase(p); continue; }
       const save = { loc: p.loc, x: p.x };
       p.loc = corridor(p.floor);
-      for (let x = 400 + (p.id % 5) * 90; x < CORRIDOR_W - 60; x += 45) {
+      for (let x = 200 + (p.id % 5) * 50; x < CORRIDOR_W - 60; x += 45) {
         if (this.canPlace(p, x)) { this.placeBase(p, x); break; }
       }
       p.loc = save.loc; p.x = save.x;
     }
   }
 
-  /** What an empty hand would do on Space right now. */
-  private handAction(p: P): { k: 'search'; f: Furn } | { k: 'fortify'; b: Base } | { k: 'place' } | null {
-    if (p.loc.t === 'r') {
-      const list = this.furn.get(locKey(p.loc)) ?? [];
-      let best: Furn | null = null; let bd = Infinity;
-      for (const f of list) {
-        const d = Math.abs(f.x - p.x);
-        if (d <= (FURN_DEF[f.t]?.w ?? 20) / 2 + 8 && d < bd && !f.busy && this.time >= f.readyAt) { bd = d; best = f; }
-      }
-      if (best) return { k: 'search', f: best };
+  /** The piece of furniture F would search right now. */
+  private searchTarget(p: P): Furn | null {
+    if (p.loc.t !== 'r') return null;
+    const list = this.furn.get(locKey(p.loc)) ?? [];
+    let best: Furn | null = null; let bd = Infinity;
+    for (const f of list) {
+      const d = Math.abs(f.x - p.x);
+      if (d <= (FURN_DEF[f.t]?.w ?? 20) / 2 + 8 && d < bd && !f.busy && this.time >= f.readyAt) { bd = d; best = f; }
     }
-    const b = this.bases.get(p.id);
-    if (b && b.lk === locKey(p.loc) && Math.abs(b.x - p.x) < 40 && p.scrap > 0 && b.lvl < MAX_FORT) return { k: 'fortify', b };
-    if (this.canPlace(p)) return { k: 'place' };
-    return null;
+    return best;
   }
 
-  private handUse(p: P, doIt: boolean): boolean {
-    const a = this.handAction(p);
-    if (!a) return false;
-    if (!doIt) return true;
-    if (a.k === 'search') {
-      a.f.busy = true; p.searchFurn = a.f; p.searchT = p.searchMax; p.lock = p.searchMax;
-      this.fx(locKey(p.loc), { k: 'search', x: a.f.x, z: 0, id: p.id });
-    } else if (a.k === 'fortify') this.fortify(p);
-    else this.placeBase(p);
-    return true;
+  /** F: search furniture, go through a door, call or enter the elevator, leave it. */
+  private use(p: P): void {
+    if (p.z > 0) return;
+    const f = this.searchTarget(p);
+    if (f) {
+      f.busy = true; p.searchFurn = f; p.searchT = p.searchMax; p.lock = p.searchMax;
+      this.fx(locKey(p.loc), { k: 'search', x: f.x, z: 0, id: p.id });
+      return;
+    }
+    if (this.doorAt(p)) this.vertical(p, 'any');
   }
 
-  /** F: put the base down where you stand, or add scrap to the one you have. */
+  /** B: put the base down where you stand, or add scrap to it. In 2v2 the base is shared by both teammates. */
+  private baseAct(p: P): void {
+    if (!this.baseOf(p) && this.canPlace(p)) { this.placeBase(p); return; }
+    this.fortify(p);
+  }
+
+  private canFortify(p: P): boolean {
+    const b = this.baseOf(p);
+    return !!b && locKey(p.loc) === b.lk && Math.abs(p.x - b.x) <= 70 && p.scrap >= 1 && b.lvl < MAX_FORT;
+  }
+
   private fortify(p: P): void {
-    if (!this.bases.has(p.id) && this.canPlace(p)) { this.placeBase(p); return; }
-    const b = this.bases.get(p.id);
-    if (!b || locKey(p.loc) !== b.lk || Math.abs(p.x - b.x) > 70 || p.scrap < 1 || b.lvl >= MAX_FORT) return;
+    if (!this.canFortify(p)) return;
+    const b = this.baseOf(p)!;
     p.scrap--; b.lvl++; b.mhp += FORTIFY_HP; b.hp += FORTIFY_HP;
     this.fx(b.lk, { k: 'plate', x: b.x, z: 0, id: p.id });
   }
@@ -454,12 +466,8 @@ export class Match {
   private targetFor(p: P): Target | null {
     const it = this.itemTarget(p);
     if (it) return { k: 'item', x: it.x, w: 14, h: 14, z: it.z };
-    if (p.curWeapon() === 'fist') {
-      const a = this.handAction(p);
-      if (a?.k === 'search') { const d = FURN_DEF[a.f.t]; return { k: 'furn', x: a.f.x, w: d.w + 4, h: d.h + 4 }; }
-      if (a?.k === 'fortify') return { k: 'base', x: a.b.x, w: CORE_HW * 2 + 4, h: 26 };
-      if (a?.k === 'place') return { k: 'base', x: p.x, w: CORE_HW * 2 + 4, h: 26 };
-    }
+    const f = this.searchTarget(p);
+    if (f) { const d = FURN_DEF[f.t]; return { k: 'furn', x: f.x, w: d.w + 4, h: d.h + 4 }; }
     if (p.loc.t === 'c') {
       if (p.x < SHAFT_W + 6) return { k: 'shaft', x: 28, w: 40, h: 58 };
       const di = DOOR_XS.findIndex((dx) => Math.abs(dx - p.x) < DOOR_HW + 6);
@@ -515,8 +523,7 @@ export class Match {
   }
 
   private alertOwner(b: Base): void {
-    const o = this.players.get(b.owner);
-    if (o) o.alarm = 5;
+    for (const o of this.members(b.key)) o.alarm = 5;
   }
 
   private damageCore(b: Base, dmg: number, by: P): void {
@@ -525,19 +532,22 @@ export class Match {
     this.alertOwner(b);
     this.fx(b.lk, { k: 'core', x: b.x, z: 12, n: dmg, id: by.id });
     if (b.hp <= 0) {
-      this.bases.delete(b.owner);
+      this.bases.delete(b.key);
       by.bases++;
-      const o = this.players.get(b.owner);
-      if (o) o.place = 1; // base lost: no more respawns
+      for (const o of this.members(b.key)) {
+        o.place = 1; // base lost: no more respawns
+        if (!o.alive) this.eliminate(o);
+      }
       this.fx('*', { k: 'coreDestroyed', x: b.x, z: 0, id: b.owner, n: b.floor });
-      if (o && !o.alive) this.eliminate(o);
     }
   }
 
   damagePlayer(t: P, dmg: number, by: P | null, kb: number, w?: WeaponId): void {
     if (!t.alive || this.ended || !this.startedFight() || this.allied(by, t)) return;
-    const real = Math.max(1, Math.round(dmg * (1 - t.armor * ARMOR_PER_PIECE)));
-    t.hp -= real;
+    const real = Math.max(1, Math.round(dmg));
+    const soak = Math.min(t.armorHp, real);
+    t.armorHp -= soak;
+    t.hp -= real - soak;
     t.kb += kb;
     t.stun = 0.2;
     if (t.searchT > 0) this.cancelSearch(t);
@@ -566,7 +576,7 @@ export class Match {
     t.pet = null;
     t.respawnAt = this.time + RESPAWN_TIME;
     t.spec = by && by.alive ? by.id : 0;
-    if (!this.bases.has(t.id)) this.eliminate(t);
+    if (!this.baseOf(t)) this.eliminate(t);
   }
 
   /** Everything the player carries bursts out, hops and lands spread along the floor. */
@@ -585,7 +595,7 @@ export class Match {
       this.addItem(lk, k, t.x, t.id, vx);
     });
     t.scrap = 0; t.ammo = 0; t.bandage = 0; t.medkit = 0; t.mandarin = 0;
-    t.outfit = null; t.hat = null;
+    t.outfit = null; t.hat = null; t.armorHp = 0;
     t.weapons = new Set(['fist']); t.cur = 'fist';
   }
 
@@ -770,6 +780,7 @@ export class Match {
       if (cur === sp.set) return false;
       if (cur) this.addItem(lk, `${cur}_${sp.slot}`, p.x, p.id, true);
       if (sp.slot === 'outfit') p.outfit = sp.set; else p.hat = sp.set;
+      if (!cur) p.armorHp = Math.min(p.armorMax, p.armorHp + ARMOR_PER_PIECE_HP);
       if (p.pet && p.set !== 'reindeer') p.pet = null;
       return ok();
     }
@@ -817,7 +828,7 @@ export class Match {
       const t = this.players.get(p.spec);
       if (!p.eliminated && p.spec === 0) view = p;
       else if (t && t.alive) view = t;
-      else if (p.eliminated || !this.bases.has(p.id)) {
+      else if (p.eliminated || !this.baseOf(p)) {
         const any = [...this.players.values()].find((o) => o.alive);
         if (any) view = any;
       }
@@ -835,12 +846,12 @@ export class Match {
     const bases: BaseView[] = [];
     for (const b of this.bases.values()) if (b.lk === vl) bases.push({ o: b.owner, x: b.x, hp: b.hp, mhp: b.mhp, lvl: b.lvl });
     const furn = (this.furn.get(vl) ?? []).map((f) => ({ x: f.x, t: f.t, ready: this.time >= f.readyAt && !f.busy }));
-    const myBase = this.bases.get(p.id);
+    const myBase = this.baseOf(p);
     const set = p.set;
     const you: YouState = {
-      alive: p.alive, eliminated: p.eliminated, respawn: Math.max(0, r1(p.respawnAt - this.time)), hp: Math.max(0, p.hp), mhp: MAX_HP,
+      alive: p.alive, eliminated: p.eliminated, respawn: Math.max(0, r1(p.respawnAt - this.time)), hp: Math.max(0, p.hp), mhp: MAX_HP, armor: Math.ceil(p.armorHp), armorMax: p.armorMax,
       loc: locKey(p.loc), x: r1(p.x), z: r1(p.z), vz: r1(p.vz), kb: r1(p.kb), lock: Math.round(p.lock * 1000) / 1000, f: p.face,
-      canPlace: p.alive && this.canPlace(p), stam: r1(p.stam), exh: p.exh, rd: Math.round(p.rd * 100) / 100, tgt: p.alive ? this.targetFor(p) : null, floors: this.nFloors,
+      canPlace: p.alive && this.canPlace(p), canFort: p.alive && this.canFortify(p), stam: r1(p.stam), exh: p.exh, rd: Math.round(p.rd * 100) / 100, tgt: p.alive ? this.targetFor(p) : null, floors: this.nFloors,
       scrap: p.scrap, ammo: p.ammo, bandage: p.bandage, medkit: p.medkit, mandarin: p.mandarin,
       weapons: p.effWeapons(), cur: p.curWeapon(), o: p.outfit, h: p.hat, set,
       ability: set === 'santa' ? r1(p.abilityCd) : set === 'reindeer' ? (p.pet ? 0 : r1(Math.max(0, p.petRespawnAt - this.time))) : -1,
@@ -849,7 +860,7 @@ export class Match {
       alarm: r1(p.alarm), search: r1(p.searchT), searchMax: p.searchMax, heals: r1(p.healT), kills: p.kills, floor: p.floor,
     };
     const fx = this.events.filter((e) => e.loc === vl || e.loc === '*').map(({ loc, ...e }) => { void loc; return e; });
-    const status: [number, number][] = [...this.players.values()].map((o) => [o.id, o.eliminated ? 0 : o.alive ? (this.bases.has(o.id) ? 1 : 2) : 3]);
+    const status: [number, number][] = [...this.players.values()].map((o) => [o.id, o.eliminated ? 0 : o.alive ? (this.baseOf(o) ? 1 : 2) : 3]);
     return {
       t: 's', tick: this.tick, ack: p.lastSeq, you, view: { loc: vl, x: r1(view.x), spec: view === p ? null : view.id },
       players, pets, items, bullets, bases, furn, elev: this.elev.view(), status,

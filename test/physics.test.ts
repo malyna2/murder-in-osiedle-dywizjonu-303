@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { freshMove, stepMove } from '../shared/physics.ts';
 import { SPEED, SPRINT_MULT, STAM_MAX } from '../shared/constants.ts';
 
-const none = { l: false, r: false, s: false };
+const none = { l: false, r: false, s: false, j: false };
 
 test('walking right moves at constant speed and respects bounds', () => {
   const s = freshMove(100);
