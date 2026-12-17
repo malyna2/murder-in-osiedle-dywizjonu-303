@@ -1,6 +1,6 @@
 import {
   AMMO_MAX, BOT_BAR, CAR_W, CORE_HP, CORE_HW, CORRIDOR_W, DOOR_HW, DOOR_XS, ELEV_CLOSE_TIME, ELEV_OPEN_TIME, FURN_DEF, GROUND_Y, ITEM_MAX,
-  MAX_FORT, MAX_HP, PLAYER_COLORS, ROOM_DOOR_HW, ROOM_DOOR_X, ROOM_W, SETS, SHAFT_W, STAM_MAX, TOP_BAR, VIEW_H, VIEW_W, WEAPONS, WORLD_H,
+  MAX_FORT, MAX_HP, PLAYER_COLORS, ROOM_DOOR_HW, ROOM_DOOR_X, ROOM_W, SETS, SHAFT_W, STAM_MAX, TEAM_COLORS, TOP_BAR, VIEW_H, VIEW_W, WEAPONS, WORLD_H,
   parseSetPiece,
 } from '../shared/constants.ts';
 import type { SetId, WeaponId } from '../shared/constants.ts';
@@ -9,10 +9,10 @@ import { Fx } from './fx.ts';
 import { sprites } from './sprites.ts';
 import { wtext } from './text.ts';
 
-export interface DrawPlayer extends PlayerView { name: string; color: number; swingT: number; hurtT: number; moving?: boolean }
+export interface DrawPlayer extends PlayerView { name: string; color: number; swingT: number; hurtT: number; moving?: boolean; phase: number; speed: number; team: number }
 export interface Frame {
   snap: Snapshot; players: DrawPlayer[]; pets: PetView[]; bullets: BulletView[]; items: ItemView[];
-  meId: number; camX: number; time: number; fx: Fx; roster: Map<number, { name: string; color: number; floor: number }>;
+  meId: number; camX: number; time: number; fx: Fx; roster: Map<number, { name: string; color: number; floor: number; team: number }>;
   hint: string; banner: string; floors: number; elevPos: number;
 }
 
@@ -234,11 +234,13 @@ function drawPlayer(c: CanvasRenderingContext2D, p: DrawPlayer, camX: number, t:
   const x = q2(p.x - camX); const feet = GROUND_Y;
   const col = PLAYER_COLORS[p.color % PLAYER_COLORS.length];
   c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(x - 6, GROUND_Y - 1, 12, 2);
-  rect(c, x - 5, GROUND_Y, 10, 1, col);
+  rect(c, x - 5, GROUND_Y, 10, 1, p.team >= 0 ? TEAM_COLORS[p.team % 2] : col);
+  if (p.team >= 0) rect(c, x - 6, GROUND_Y + 1, 12, 0.5, TEAM_COLORS[p.team % 2]);
   const set: SetId | null = p.o && p.o === p.h ? p.o : null;
   const name = set ? (`player_${set === 'ginger' ? 'gingerbread' : set}` as const) : 'player_default';
-  // walking: a smooth sway around the feet, the body never hops
-  const sway = p.moving ? Math.sin(t * 11 + p.id) * 0.06 : 0;
+  // walking: sway and lean driven by the distance walked and the smoothed speed. The body never hops up and down.
+  const amp = Math.min(1.4, p.speed / 70);
+  const sway = Math.sin(p.phase * 0.42) * 0.07 * amp + p.f * 0.05 * amp;
   c.save();
   if (p.hurtT > 0) c.globalAlpha = Math.floor(p.hurtT * 40) % 2 ? 0.4 : 1;
   c.translate(x, feet); c.rotate(sway); c.translate(-x, -feet);
@@ -336,8 +338,9 @@ export function drawFrame(c: CanvasRenderingContext2D, f: Frame): void {
   c.restore();
   // thin separators of the picture strip
   rect(c, 0, TOP_BAR - 0.5, VIEW_W, 0.5, '#343a66'); rect(c, 0, TOP_BAR + WORLD_H, VIEW_W, 0.5, '#343a66');
-  drawTopBar(c, f);
+  // inventory on top, status at the bottom
   drawBottomBar(c, f);
+  c.save(); c.translate(0, TOP_BAR + WORLD_H); drawTopBar(c, f); c.restore();
 }
 
 function drawCorridor(c: CanvasRenderingContext2D, f: Frame, camX: number, floor: number): void {
@@ -543,6 +546,7 @@ function drawTopBar(c: CanvasRenderingContext2D, f: Frame): void {
     const r = f.roster.get(id); if (!r) continue;
     const col = i % 2; const row = Math.floor(i / 2); const rx = 222 + col * 50; const ry = 2 + row * 7;
     rect(c, rx, ry + 0.5, 4, 4, PLAYER_COLORS[r.color % 8]);
+    if (r.team >= 0) rect(c, rx - 0.5, ry + 5, 5, 1, TEAM_COLORS[r.team % 2]);
     const label = st === 0 ? '✕' : st === 1 ? '■' : st === 2 ? '□' : '…';
     wtext(c, `${r.name.slice(0, 6)} ${label}`, rx + 6, ry + 5, st === 0 ? '#707080' : '#fff', 'left', 4);
     i++;
@@ -556,8 +560,8 @@ function slotBox(c: CanvasRenderingContext2D, x: number, y: number, active: bool
 }
 
 function drawBottomBar(c: CanvasRenderingContext2D, f: Frame): void {
-  const y = f.snap.you; const top = TOP_BAR + WORLD_H;
-  rect(c, 0, top + 0.5, VIEW_W, BOT_BAR - 0.5, '#0a0b12');
+  const y = f.snap.you; const top = 0;
+  rect(c, 0, top, VIEW_W, BOT_BAR - 0.5, '#0a0b12');
   const by = top + 4;
   let x = 4;
   const slot = (key: string, have: boolean, active: boolean, count: string, draw: (cx: number, cy: number) => void): void => {

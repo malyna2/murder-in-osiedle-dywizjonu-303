@@ -1,4 +1,5 @@
-import { PLAYER_COLORS, PLAYER_COLOR_NAMES, VIEW_H, VIEW_W } from '../shared/constants.ts';
+import { PLAYER_COLORS, PLAYER_COLOR_NAMES, TEAM_NAMES, VIEW_H, VIEW_W } from '../shared/constants.ts';
+import type { Mode } from '../shared/constants.ts';
 import type { ClientMsg, LobbyPlayer, ResultEntry, ServerMsg } from '../shared/protocol.ts';
 import { GameAudio } from './audio.ts';
 import { ClientGame } from './game.ts';
@@ -12,7 +13,8 @@ let ws: WebSocket | null = null;
 let myId = 0;
 let joined = false;
 let game: ClientGame | null = null;
-let lobby: { players: LobbyPlayer[]; hostId: number; inMatch: boolean; countdown: number | null } = { players: [], hostId: -1, inMatch: false, countdown: null };
+let lobby: { players: LobbyPlayer[]; hostId: number; inMatch: boolean; countdown: number | null; mode: Mode } = { players: [], hostId: -1, inMatch: false, countdown: null, mode: 'ffa' };
+let myTeam = -1;
 let lastCountdown: number | null = null;
 
 function show(screen: 'login' | 'lobby' | 'results' | 'game'): void {
@@ -41,21 +43,23 @@ function onMessage(m: ServerMsg): void {
       line.append(b, document.createTextNode(m.text)); log.append(line); log.scrollTop = log.scrollHeight; break;
     }
     case 'start': {
+      myTeam = m.roster.find((r) => r.id === m.you)?.team ?? -1;
       game = new ClientGame(audio, m.roster, m.you);
       game.send = send;
       audio.play('go'); audio.setMusic('off');
       show('game'); game.showBanner('Матч почався!'); break;
     }
     case 's': game?.onSnapshot(m); break;
-    case 'end': endMatch(m.winner, m.results); break;
+    case 'end': endMatch(m.winner, m.team, m.results); break;
     case 'err': $('lobby-msg').textContent = m.msg; break;
   }
 }
 
-function endMatch(winner: number | null, results: ResultEntry[]): void {
+function endMatch(winner: number | null, team: number, results: ResultEntry[]): void {
   audio.setMusic('off'); audio.setHum(0);
-  if (winner === myId) audio.play('win');
-  $('res-title').textContent = winner === myId ? 'Ти переміг!' : winner === null ? 'Матч завершено' : `Переміг ${results.find((r) => r.id === winner)?.name ?? '?'}`;
+  const won = team >= 0 ? team === myTeam : winner === myId;
+  if (won) audio.play('win');
+  $('res-title').textContent = team >= 0 ? (won ? 'Твоя команда перемогла!' : `Перемогли ${TEAM_NAMES[team % 2]}`) : won ? 'Ти переміг!' : winner === null ? 'Матч завершено' : `Переміг ${results.find((r) => r.id === winner)?.name ?? '?'}`;
   const body = $('res-body'); body.textContent = '';
   for (const r of results) {
     const tr = document.createElement('tr');
@@ -92,6 +96,11 @@ function renderLobby(): void {
     b.setAttribute('aria-pressed', String(me?.color === i));
     b.disabled = lobby.players.some((p) => p.id !== myId && p.color === i) || lobby.inMatch;
   });
+  const host = lobby.hostId === myId;
+  for (const [id, m] of [['mode-ffa', 'ffa'], ['mode-2v2', '2v2']] as const) {
+    const b = $<HTMLButtonElement>(id); b.setAttribute('aria-pressed', String(lobby.mode === m)); b.disabled = !host || lobby.inMatch || lobby.countdown !== null;
+  }
+  $('mode-help').textContent = lobby.mode === '2v2' ? `2 на 2: потрібно рівно 4 гравці (зараз ${lobby.players.filter((p) => p.state === 'lobby').length}). Команди випадкові, своїх бити не можна. Перемагає команда, що лишилась.` : 'Усі проти всіх, від 2 до 8 гравців.';
   const rb = $<HTMLButtonElement>('btn-ready'); rb.textContent = me?.ready ? 'Не готовий' : 'Готовий'; rb.disabled = lobby.inMatch;
   const sb = $<HTMLButtonElement>('btn-start'); sb.disabled = lobby.inMatch || lobby.hostId !== myId || lobby.countdown !== null;
   sb.style.display = lobby.hostId === myId ? '' : 'none';
@@ -109,6 +118,8 @@ $('login').addEventListener('submit', (e) => {
   sessionStorage.setItem('m303.name', name); joined = true; send({ t: 'join', name }); audio.play('ready'); show('lobby'); renderLobby(); audio.setMusic('lobby');
 });
 $('btn-ready').onclick = () => { audio.unlock(); const me = lobby.players.find((p) => p.id === myId); audio.play('ready'); send({ t: 'ready', v: !me?.ready }); };
+$('mode-ffa').onclick = () => { audio.play('ui'); send({ t: 'mode', mode: 'ffa' }); };
+$('mode-2v2').onclick = () => { audio.play('ui'); send({ t: 'mode', mode: '2v2' }); };
 $('btn-start').onclick = () => { audio.unlock(); send({ t: 'start' }); };
 $('btn-back').onclick = () => { audio.play('ui'); show('lobby'); renderLobby(); };
 $('chatform').addEventListener('submit', (e) => { e.preventDefault(); const i = $<HTMLInputElement>('chatin'); if (i.value.trim()) send({ t: 'chat', text: i.value }); i.value = ''; });

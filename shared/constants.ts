@@ -5,9 +5,12 @@ export const DT = 1 / TICK_HZ;
 
 export const MAX_FLOORS = 9; // 8 players + the neutral roof
 export const MAX_PLAYERS = 8;
+export type Mode = 'ffa' | '2v2';
+export const TEAM_COLORS = ['#e8453c', '#3c8de8'];
+export const TEAM_NAMES = ['Червоні', 'Сині'];
 /** Floors that exist for n players: one floor per player plus the neutral roof on top. */
 export const floorsFor = (n: number): number => Math.min(MAX_FLOORS, Math.max(2, n) + 1);
-export const CORRIDOR_W = 1280;
+export const CORRIDOR_W = 1000;
 export const ROOM_W = 480;
 export const CAR_W = 160;
 // Picture: a narrow strip of world in the middle, black UI bars above and below (logical units).
@@ -18,7 +21,7 @@ export const BOT_BAR = 30;
 export const VIEW_H = TOP_BAR + WORLD_H + BOT_BAR;
 export const GROUND_Y = 100; // y of the floor line (feet) inside the world strip
 export const SHAFT_W = 56; // elevator door zone at the left edge of every corridor
-export const DOOR_XS = [170, 430, 690, 950, 1210]; // room door centres in the corridor
+export const DOOR_XS = [150, 320, 490, 660, 830]; // room door centres in the corridor (close together)
 export const DOOR_HW = 14;
 export const ROOMS_PER_FLOOR = DOOR_XS.length;
 export const ROOM_DOOR_X = 240; // the door in the middle of a room

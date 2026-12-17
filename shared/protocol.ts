@@ -1,4 +1,4 @@
-import type { SetId, WeaponId } from './constants.ts';
+import type { Mode, SetId, WeaponId } from './constants.ts';
 
 // ---------- client -> server ----------
 /** e pick up, w/s doors and elevator, q set ability, f fortify, h heal, z/x/c/v weapon slots, 1-9 floor */
@@ -8,20 +8,21 @@ export type ClientMsg =
   | { t: 'color'; color: number }
   | { t: 'ready'; v: boolean }
   | { t: 'start' }
+  | { t: 'mode'; mode: Mode }
   | { t: 'chat'; text: string }
   | { t: 'in'; seq: number; l: boolean; r: boolean; s: boolean; a: boolean; acts: Act[] };
 
 // ---------- server -> client ----------
 export interface LobbyPlayer { id: number; name: string; color: number; ready: boolean; state: 'lobby' | 'match' }
-export interface RosterEntry { id: number; name: string; color: number; floor: number }
-export interface ResultEntry { id: number; name: string; color: number; place: number; kills: number; bases: number }
+export interface RosterEntry { id: number; name: string; color: number; floor: number; team: number } // team -1 = everyone for themselves
+export interface ResultEntry { id: number; name: string; color: number; place: number; kills: number; bases: number; team: number }
 
 export type ServerMsg =
   | { t: 'welcome'; id: number }
-  | { t: 'lobby'; players: LobbyPlayer[]; hostId: number; inMatch: boolean; countdown: number | null }
+  | { t: 'lobby'; players: LobbyPlayer[]; hostId: number; inMatch: boolean; countdown: number | null; mode: Mode }
   | { t: 'chat'; from: string; color: number; text: string }
   | { t: 'start'; roster: RosterEntry[]; you: number }
-  | { t: 'end'; winner: number | null; results: ResultEntry[] }
+  | { t: 'end'; winner: number | null; team: number; results: ResultEntry[] }
   | { t: 'err'; msg: string }
   | Snapshot;
 
