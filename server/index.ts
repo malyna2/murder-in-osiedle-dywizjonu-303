@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
+import type { EventKind } from '../shared/content.ts';
 import { Lobby } from './lobby.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -15,6 +16,8 @@ const PORT = Number(process.env.PORT ?? 3000);
 const MIN_PLAYERS = Number(process.env.MIN_PLAYERS ?? 2);
 const PREP = process.env.PREP_TIME ? Number(process.env.PREP_TIME) : undefined;
 
+const EV_FIRST = process.env.EVENT_FIRST ? Number(process.env.EVENT_FIRST) : undefined;
+const EV_ONLY = process.env.EVENT_ONLY as EventKind | undefined; // debugging: only this event, e.g. EVENT_ONLY=blackout
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.map': 'application/json',
@@ -36,7 +39,7 @@ const http = createServer(async (req, res) => {
   }
 });
 
-const lobby = new Lobby(MIN_PLAYERS, { prep: PREP });
+const lobby = new Lobby(MIN_PLAYERS, { prep: PREP, events: { first: EV_FIRST, only: EV_ONLY } });
 const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 4096 });
 let nextId = 1;
 

@@ -5,6 +5,10 @@ import {
 } from '../shared/constants.ts';
 import type { SetId, WeaponId } from '../shared/constants.ts';
 import type { BulletView, ItemView, PetView, PlayerView, Snapshot } from '../shared/protocol.ts';
+import { THEME_INFO } from '../shared/content.ts';
+import type { Theme } from '../shared/content.ts';
+import { drawIcon, drawNade, drawStatusIcons, drawTrap, rarityGlow } from './icons.ts';
+import { drawHud2, drawLighting } from './lighting.ts';
 import { Fx } from './fx.ts';
 import { sprites } from './sprites.ts';
 import { wtext } from './text.ts';
@@ -39,7 +43,7 @@ const vgrad = (c: CanvasRenderingContext2D, x: number, y: number, w: number, h: 
 // ---------- pre-rendered backgrounds (2x texture resolution) ----------
 let corridorBg: HTMLCanvasElement | null = null;
 let roofBg: HTMLCanvasElement | null = null;
-const roomBg: HTMLCanvasElement[] = [];
+const roomBg: Record<number, HTMLCanvasElement> = {};
 
 function wallpaper(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, base: string, dot: string): void {
   rect(c, x, y, w, h, base);
@@ -148,11 +152,26 @@ function getRoofBg(): HTMLCanvasElement {
   return cv;
 }
 
-function getRoomBg(r: number): HTMLCanvasElement {
-  if (roomBg[r]) return roomBg[r];
+/** Wall decor that tells the apartment's theme apart. */
+function themeDecor(c: CanvasRenderingContext2D, theme: Theme): void {
+  const plate = THEME_INFO[theme].plate;
+  if (theme === 'plain') return;
+  rect(c, 196, 8, 88, 9, '#000'); rect(c, 197, 9, 86, 7, plate);
+  const label = THEME_INFO[theme].name;
+  c.save(); c.fillStyle = '#101018'; c.font = '5px sans-serif'; c.textAlign = 'center'; c.fillText(label, 240, 14.3); c.restore();
+  if (theme === 'granny') { for (const x of [100, 380]) { rect(c, x, 24, 22, 16, '#3a2418'); rect(c, x + 1, 25, 20, 14, '#e8d8c0'); rect(c, x + 8, 28, 6, 6, '#d06070'); } rect(c, 330, 70, 40, 3, '#e8e0c0'); }
+  if (theme === 'student') { rect(c, 330, 22, 30, 20, '#e8e8e8'); rect(c, 332, 24, 26, 16, '#6ae0d0'); rect(c, 12, 22, 24, 30, '#c84a3a'); rect(c, 14, 26, 20, 2, '#fff'); rect(c, 14, 32, 14, 2, '#fff'); }
+  if (theme === 'master') { for (let i = 0; i < 6; i++) { rect(c, 380 + i * 8, 22, 1.5, 14, '#aab0b8'); rect(c, 379 + i * 8, 36, 3.5, 4, '#c83030'); } rect(c, 360, 44, 70, 2, '#6a4a2a'); }
+  if (theme === 'hunter') { rect(c, 410, 20, 24, 12, '#6a4a2a'); rect(c, 404, 22, 8, 3, '#e8e0c0'); rect(c, 434, 22, 8, 3, '#e8e0c0'); rect(c, 416, 32, 12, 5, '#8a6a3a'); rect(c, 30, 24, 28, 3, '#7a4a20'); rect(c, 32, 27, 24, 2, '#2a2a30'); }
+  if (theme === 'fuse') { for (let i = 0; i < 3; i++) { rect(c, 20 + i * 10, 26, 8, 18, '#2a2a30'); rect(c, 21 + i * 10, 27, 6, 3, '#ffe030'); } rect(c, 440, 20, 3, 40, '#ffe030'); rect(c, 446, 20, 3, 40, '#ff5030'); }
+}
+
+function getRoomBg(r: number, theme: Theme = 'plain'): HTMLCanvasElement {
+  const key = `${r}:${theme}`;
+  if (roomBg[key as unknown as number]) return roomBg[key as unknown as number];
   const [cv, c] = mkCanvas(ROOM_W, WORLD_H);
   rect(c, 0, 0, ROOM_W, WORLD_H, '#16182a');
-  wallpaper(c, 0, 0, ROOM_W, GROUND_Y, WALL[r % WALL.length], 'rgba(255,255,255,0.14)');
+  wallpaper(c, 0, 0, ROOM_W, GROUND_Y, theme === 'plain' ? WALL[r % WALL.length] : THEME_INFO[theme].wall, THEME_INFO[theme].dot);
   vgrad(c, 0, GROUND_Y - 24, ROOM_W, 24, '#00000022', '#00000055', 6);
   rect(c, 0, GROUND_Y - 24, ROOM_W, 1, '#00000066'); rect(c, 0, GROUND_Y - 23, ROOM_W, 0.5, '#ffffff22');
   // parquet
@@ -177,8 +196,9 @@ function getRoomBg(r: number): HTMLCanvasElement {
   for (const [px, col] of [[160, '#a8c8e8'], [316, '#e8b8b8'], [440, '#b8e0b8']] as const) { rect(c, px, 26, 18, 14, '#2a1a10'); rect(c, px + 1, 27, 16, 12, col); rect(c, px + 4, 32, 10, 7, '#2a5a3a'); }
   // stockings
   for (const sx of [52, 466]) { rect(c, sx, 26, 8, 12, '#c8202a'); rect(c, sx, 36, 12, 4, '#c8202a'); rect(c, sx, 26, 8, 3, '#fff'); rect(c, sx, 29, 8, 0.5, '#8a1018'); }
+  themeDecor(c, theme);
   cv.dataset.ok = '1';
-  roomBg[r] = cv;
+  roomBg[key as unknown as number] = cv;
   return cv;
 }
 
@@ -211,6 +231,7 @@ function drawItem(c: CanvasRenderingContext2D, k: string, x: number, z: number, 
     if (z < 1 && Math.floor(t * 4 + x) % 4 === 0) rect(c, sx + 5, y - 13, 1, 1, '#fff');
     return;
   }
+  if (z < 1) rarityGlow(c, k, sx, y, t);
   if (z < 1 && k === 'airdrop') { c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(sx - 9, y - 0.5, 18, 1.5); }
   const map: Record<string, keyof typeof sprites> = {
     scrap: 'item_scrap', medkit: 'item_medkit', pistol: 'item_pistol', sledge: 'item_sledgehammer', gift: 'item_gift',
@@ -218,6 +239,7 @@ function drawItem(c: CanvasRenderingContext2D, k: string, x: number, z: number, 
   };
   const name = map[k];
   if (name && sprite(c, name, sx, y, false, 0, scale)) return;
+  if (drawIcon(c, k, sx, y, scale)) return;
   rect(c, sx - 3, y - 6, 6, 6, '#f0f');
 }
 
@@ -227,6 +249,9 @@ function drawHeld(c: CanvasRenderingContext2D, w: WeaponId, x: number, y: number
   else if (w === 'sledge') sprite(c, 'item_sledgehammer', x + f * 8, y - 2, flip, f * (swing > 0 ? 1.2 : -0.5));
   else if (w === 'cane') sprite(c, 'item_candy_cane', x + f * 8, y - 2, flip, f * (swing > 0 ? 1.2 : 0));
   else if (w === 'snowball') sprite(c, 'item_snowball', x + f * 9, y - 8, flip);
+  else if (w === 'shotgun' || w === 'crowbar' || w === 'pan' || w === 'poker' || w === 'extinguisher') {
+    c.save(); c.translate(x, y - 2); c.scale(f, 1); c.rotate(swing > 0 ? -0.9 : 0); drawIcon(c, w, 9, 0, 1); c.restore();
+  }
   else if (swing > 0) { rect(c, x + f * 8 - 1.5, y - 8, 3, 3, '#f0c8a0'); rect(c, x + f * 8 - 1.5, y - 8, 3, 0.5, '#fff4e0'); }
 }
 
@@ -257,6 +282,7 @@ function drawPlayer(c: CanvasRenderingContext2D, p: DrawPlayer, camX: number, t:
   if (p.search) wtext(c, '...', x, feet - 28, '#ffe', 'center', 7);
   // name + hp
   wtext(c, p.name, x, feet - 31.5, col, 'center', 4.5);
+  if (p.st.length) drawStatusIcons(c, p.st, x, feet - 38);
   rect(c, x - 8, feet - 29, 16, 3, '#000'); rect(c, x - 7.5, feet - 28.5, 15, 2, '#3a0d12');
   rect(c, x - 7.5, feet - 28.5, Math.max(0, (15 * p.hp) / MAX_HP), 2, p.hp > 35 ? '#5ad25a' : '#e8453c');
 }
@@ -334,7 +360,10 @@ export function drawFrame(c: CanvasRenderingContext2D, f: Frame): void {
   else if (loc[0] === 'r') drawRoom(c, f, loc);
   else drawCar(c, f);
   drawTarget(c, f);
+  const me = f.players.find((p) => p.id === f.meId);
+  drawLighting(c, s, me ? (loc[0] === 'e' ? (VIEW_W - CAR_W) / 2 : 0) + me.x - (loc[0] === 'e' ? 0 : f.camX) : VIEW_W / 2, f.time);
   drawWorldOverlay(c, f);
+  drawHud2(c, s, f.time);
   c.restore();
   // thin separators of the picture strip
   rect(c, 0, TOP_BAR - 0.5, VIEW_W, 0.5, '#343a66'); rect(c, 0, TOP_BAR + WORLD_H, VIEW_W, 0.5, '#343a66');
@@ -355,6 +384,12 @@ function drawCorridor(c: CanvasRenderingContext2D, f: Frame, camX: number, floor
     DOOR_XS.forEach((dx, i) => {
       const sx = dx - camX; if (sx < -30 || sx > VIEW_W + 30) return;
       wtext(c, `${floor}0${i + 1}`, q2(sx), GROUND_Y - 62.5, '#222', 'center', 5);
+      const rm = f.snap.rooms[i];
+      if (rm) {
+        const th = THEME_INFO[(rm.th as Theme) in THEME_INFO ? (rm.th as Theme) : 'plain'];
+        if (rm.th !== 'plain') { rect(c, q2(sx) - 4, GROUND_Y - 73, 8, 3, '#000'); rect(c, q2(sx) - 3.5, GROUND_Y - 72.5, 7, 2, th.plate); }
+        if (rm.lk) { rect(c, q2(sx) + 5, GROUND_Y - 34, 6, 6, '#000'); rect(c, q2(sx) + 5.5, GROUND_Y - 33.5, 5, 5, '#e0b030'); rect(c, q2(sx) + 6.5, GROUND_Y - 37, 3, 3, '#aab0b8'); rect(c, q2(sx) + 7.5, GROUND_Y - 31.5, 1, 2, '#000'); }
+      }
     });
   }
   drawShaft(c, f, camX, floor);
@@ -390,6 +425,20 @@ function drawFurniture(c: CanvasRenderingContext2D, t: string, x: number, dim: b
       rect(c, x - 14, g - 15, 13, 8, dim ? '#7a5a5a' : '#b04a58'); rect(c, x + 1, g - 15, 13, 8, dim ? '#7a5a5a' : '#b04a58'); rect(c, x - d.w / 2 + 2, g - 4, 3, 4, '#3a2a1a'); rect(c, x + d.w / 2 - 5, g - 4, 3, 4, '#3a2a1a'); break;
     case 'cabinet':
       vgrad(c, x - d.w / 2, g - d.h, d.w, d.h, wood, woodD, 5); rect(c, x - 9, g - d.h + 3, 18, 12, '#9ac8e0'); rect(c, x - 9, g - d.h + 3, 18, 0.5, '#fff'); rect(c, x - 9, g - 16, 18, 12, '#00000030'); rect(c, x - 1.5, g - 10, 3, 1.5, gold); break;
+    case 'medcabinet':
+      vgrad(c, x - d.w / 2, g - d.h, d.w, d.h, '#f4f4f4', '#cfd6dc', 5); rect(c, x - 2.5, g - d.h + 8, 5, 1, '#d02828'); rect(c, x - 0.5, g - d.h + 6, 1, 5, '#d02828');
+      rect(c, x - 9, g - 22, 18, 0.5, '#8a96a2'); rect(c, x - 9, g - 12, 18, 0.5, '#8a96a2'); for (let i = 0; i < 3; i++) rect(c, x - 8 + i * 6, g - 21, 4, 5, ['#e8453c', '#3a8de8', '#4cc24f'][i]); break;
+    case 'coffeemachine':
+      rect(c, x - 11, g - 28, 22, 28, '#2a2a30'); rect(c, x - 10, g - 27, 20, 3, '#6a6a74'); rect(c, x - 6, g - 14, 12, 8, '#101018'); rect(c, x - 3, g - 12, 6, 4, '#f0f0e8'); rect(c, x + 5, g - 22, 3, 3, '#e8453c'); rect(c, x - 9, g - 22, 5, 3, '#4cc24f'); break;
+    case 'workbench':
+      rect(c, x - 20, g - 14, 40, 3, '#9a6a3a'); rect(c, x - 18, g - 11, 3, 11, '#6a4a2a'); rect(c, x + 15, g - 11, 3, 11, '#6a4a2a'); rect(c, x - 14, g - 20, 6, 6, '#c83030'); rect(c, x - 2, g - 18, 10, 4, '#aab0b8'); rect(c, x + 10, g - 24, 2, 10, '#6a4a2a'); rect(c, x + 8, g - 25, 6, 3, '#aab0b8'); break;
+    case 'toolbox':
+      rect(c, x - 13, g - 14, 26, 14, '#000'); rect(c, x - 12.5, g - 13.5, 25, 13, '#c83030'); rect(c, x - 12.5, g - 13.5, 25, 1, '#ff7a6a'); rect(c, x - 4, g - 17, 8, 3, '#8a1a1a'); rect(c, x - 1.5, g - 9, 3, 2, '#e0b84a'); break;
+    case 'gunsafe':
+      vgrad(c, x - 13, g - 30, 26, 30, '#5a6070', '#3a4050', 5); rect(c, x - 9, g - 24, 18, 20, '#2a2e3a'); rect(c, x + 3, g - 15, 4, 4, '#e0b84a'); rect(c, x - 7, g - 20, 6, 2, '#0a0a10'); rect(c, x - 7, g - 16, 6, 2, '#0a0a10'); break;
+    case 'fusebox':
+      rect(c, x - 11, g - 30, 22, 30, '#000'); rect(c, x - 10.5, g - 29.5, 21, 29, '#6a6e78'); rect(c, x - 8, g - 26, 16, 20, '#2a2e3a');
+      for (let i = 0; i < 4; i++) { rect(c, x - 6 + i * 4, g - 24, 2.5, 6, '#ffe030'); rect(c, x - 6 + i * 4, g - 14, 2.5, 6, i % 2 ? '#ff5030' : '#4cc24f'); } rect(c, x - 3, g - 33, 6, 3, '#ffe030'); break;
     case 'desk':
       rect(c, x - d.w / 2, g - 12, d.w, 3, wood); rect(c, x - d.w / 2 + 2, g - 9, 3, 9, woodD); rect(c, x + d.w / 2 - 5, g - 9, 3, 9, woodD); rect(c, x - 4, g - 22, 10, 8, '#202838'); rect(c, x - 3, g - 21, 8, 6, '#6a9ae0'); rect(c, x - 0.5, g - 14, 3, 2, '#444'); rect(c, x - d.w / 2 + 3, g - 17, 6, 5, '#e8d8a0'); break;
   }
@@ -398,7 +447,7 @@ function drawFurniture(c: CanvasRenderingContext2D, t: string, x: number, dim: b
 function drawRoom(c: CanvasRenderingContext2D, f: Frame, loc: string): void {
   const r = Number(loc.split('-')[1]);
   const camX = f.camX;
-  c.drawImage(getRoomBg(r), 0, 0, ROOM_W * TEX, WORLD_H * TEX, -camX, 0, ROOM_W, WORLD_H);
+  c.drawImage(getRoomBg(r, f.snap.theme as Theme), 0, 0, ROOM_W * TEX, WORLD_H * TEX, -camX, 0, ROOM_W, WORLD_H);
   c.save(); c.translate(-camX, 0);
   for (let x = 6; x < ROOM_W; x += 12) if (Math.floor(f.time * 2 + x / 12) % 3) rect(c, x, 10 + Math.sin(x / 8) * 2 + 2, 2, 2, ['#ffd84a', '#ff6a5a', '#6ab4ff', '#7ae07a'][(x / 12) % 4 | 0]);
   const [rf, rn] = loc.slice(1).split('-').map(Number);
@@ -458,6 +507,8 @@ function drawCar(c: CanvasRenderingContext2D, f: Frame): void {
 }
 
 function drawEntities(c: CanvasRenderingContext2D, f: Frame, camX: number): void {
+  for (const tr of f.snap.traps) drawTrap(c, tr.k, tr.x - camX, tr.own, f.time);
+  for (const n of f.snap.nades) drawNade(c, n.k, n.x - camX, f.time);
   for (const p of f.pets) drawPet(c, p, camX, f.time);
   for (const p of f.players) drawPlayer(c, p, camX, f.time);
   for (const b of f.bullets) {

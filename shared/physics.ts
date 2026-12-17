@@ -4,6 +4,7 @@ import { DT, GRAVITY, JUMP_STAM, JUMP_V, KB_DECAY, SPEED, SPRINT_MULT, STAM_DRAI
 export interface MoveState {
   x: number; z: number; vz: number; kb: number; lock: number;
   stam: number; exh: boolean; rd: number; // stamina, "ran dry" flag, regen delay left
+  spd?: number; // speed multiplier from statuses and events (1 when absent)
 }
 export interface MoveInput { l: boolean; r: boolean; s: boolean; j: boolean }
 
@@ -26,7 +27,7 @@ export function stepMove(s: MoveState, inp: MoveInput, minX: number, maxX: numbe
     if (s.exh && s.stam >= STAM_RESUME) s.exh = false;
   }
 
-  const dx = (dir * SPEED * (sprint ? SPRINT_MULT : 1) + s.kb) * dt;
+  const dx = (dir * SPEED * (sprint ? SPRINT_MULT : 1) * (s.spd ?? 1) + s.kb) * dt;
   s.kb *= Math.exp(-KB_DECAY * dt);
   if (Math.abs(s.kb) < 2) s.kb = 0;
   s.x = Math.min(maxX, Math.max(minX, s.x + dx));

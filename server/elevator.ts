@@ -15,6 +15,8 @@ export class Elevator {
   timer = 0;
   targets = new Set<number>();
   calls = new Map<number, Set<CallDir>>();
+  holdLeft = 0; // stopped by an event (blackout, stuck): doors shut, nothing moves
+  holdKind: 'blackout' | 'stuck' | null = null;
   onEvent: (e: ElevEvent, floor: number) => void = () => {};
 
   constructor(readonly maxFloor = 9) {}
@@ -22,6 +24,13 @@ export class Elevator {
   get floor(): number { return Math.round(this.pos); }
   get atFloor(): boolean { return Math.abs(this.pos - Math.round(this.pos)) < 1e-6; }
   get doorsOpen(): boolean { return this.state === 'open'; }
+
+  /** Stop the car for `secs` seconds. Doors that are open close first. */
+  hold(secs: number, kind: 'blackout' | 'stuck'): void {
+    this.holdLeft = secs; this.holdKind = kind;
+    if (this.state === 'open') { this.state = 'closing'; this.timer = ELEV_CLOSE_TIME; this.onEvent('close', this.floor); }
+  }
+  release(): void { this.holdLeft = 0; this.holdKind = null; }
 
   call(floor: number, dir: CallDir): void {
     if (floor < 1 || floor > this.maxFloor) return;
@@ -69,6 +78,12 @@ export class Elevator {
   }
 
   update(dt: number): void {
+    if (this.holdLeft > 0) {
+      this.holdLeft -= dt;
+      if (this.state === 'closing') { this.timer -= dt; if (this.timer <= 0) { this.state = 'idle'; this.timer = 0; } }
+      if (this.holdLeft <= 0) this.release();
+      return;
+    }
     if (this.state === 'open') {
       this.timer -= dt;
       if (this.timer <= 0) { this.state = 'closing'; this.timer = ELEV_CLOSE_TIME; this.onEvent('close', this.floor); }
@@ -111,7 +126,7 @@ export class Elevator {
   view(): ElevState {
     return {
       pos: Math.round(this.pos * 1000) / 1000,
-      state: this.state, dir: this.dir, timer: Math.round(this.timer * 100) / 100,
+      state: this.state, dir: this.dir, hold: this.holdLeft > 0, timer: Math.round(this.timer * 100) / 100,
       targets: [...this.targets], calls: [...this.calls.keys()],
     };
   }

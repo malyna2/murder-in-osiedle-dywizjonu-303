@@ -28,6 +28,7 @@ export const ROOM_DOOR_X = 240; // the door in the middle of a room
 export const ROOM_DOOR_HW = 16;
 /** Furniture of a room: left and right of the central door. `w`,`h` are used for the interaction outline. */
 export const FURN_DEF: Record<string, { w: number; h: number }> = {
+  medcabinet: { w: 24, h: 34 }, coffeemachine: { w: 22, h: 30 }, workbench: { w: 40, h: 26 }, toolbox: { w: 26, h: 16 }, gunsafe: { w: 26, h: 30 }, fusebox: { w: 22, h: 30 },
   wardrobe: { w: 26, h: 46 }, fridge: { w: 22, h: 48 }, nightstand: { w: 22, h: 22 }, shelf: { w: 30, h: 40 },
   chest: { w: 28, h: 18 }, sofa: { w: 40, h: 24 }, cabinet: { w: 24, h: 34 }, desk: { w: 34, h: 26 },
 };
@@ -94,7 +95,7 @@ export const ARMOR_PER_PIECE_HP = 25;
 
 /** Weapon keys Z X C V: empty hand, sledgehammer, pistol, the weapon of the active set. */
 export const SLOT_KEYS = ['z', 'x', 'c', 'v'] as const;
-export type WeaponId = 'fist' | 'sledge' | 'cane' | 'pistol' | 'snowball';
+export type WeaponId = 'fist' | 'sledge' | 'cane' | 'pistol' | 'snowball' | 'shotgun' | 'crowbar' | 'pan' | 'poker' | 'extinguisher';
 export interface WeaponDef {
   name: string;
   melee: boolean;
@@ -106,6 +107,7 @@ export interface WeaponDef {
   speed?: number;
   range?: number;
   ammo?: boolean;
+  ammoCost?: number;
 }
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   fist: { name: 'Кулак', melee: true, dmg: 7, cd: 0.35, reach: 16, kb: 90, core: 2 },
@@ -113,10 +115,15 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   cane: { name: 'Цукерка-палиця', melee: true, dmg: 12, cd: 0.45, reach: 19, kb: 120, core: 20 },
   pistol: { name: 'Пістолет', melee: false, dmg: 18, cd: 0.4, reach: 0, kb: 70, core: 1, speed: 420, range: 360, ammo: true },
   snowball: { name: 'Сніжки', melee: false, dmg: 5, cd: 0.22, reach: 0, kb: 40, core: 0, speed: 230, range: 220 },
+  shotgun: { name: 'Обріз', melee: false, dmg: 30, cd: 1.0, reach: 0, kb: 200, core: 8, speed: 380, range: 130, ammo: true, ammoCost: 2 },
+  crowbar: { name: 'Ломик', melee: true, dmg: 14, cd: 0.55, reach: 18, kb: 130, core: 16 },
+  pan: { name: 'Сковорідка', melee: true, dmg: 10, cd: 0.5, reach: 17, kb: 100, core: 6 },
+  poker: { name: 'Кочерга', melee: true, dmg: 9, cd: 0.25, reach: 18, kb: 60, core: 3 },
+  extinguisher: { name: 'Вогнегасник', melee: true, dmg: 2, cd: 1.3, reach: 40, kb: 330, core: 0 },
 };
 
 export type ItemKind =
-  | 'scrap' | 'ammo' | 'bandage' | 'medkit' | 'mandarin' | 'pistol' | 'sledge' | 'gift' | 'airdrop'
+  | 'scrap' | 'ammo' | 'bandage' | 'medkit' | 'mandarin' | 'pistol' | 'sledge' | 'gift' | 'airdrop' | 'stash' | 'shotgun' | 'crowbar' | 'pan' | 'poker' | 'extinguisher'
   | `${SetId}_outfit` | `${SetId}_hat`;
 
 export const ITEM_NAMES: Record<string, string> = {
