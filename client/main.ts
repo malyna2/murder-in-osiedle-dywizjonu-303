@@ -13,7 +13,7 @@ let ws: WebSocket | null = null;
 let myId = 0;
 let joined = false;
 let game: ClientGame | null = null;
-let lobby: { players: LobbyPlayer[]; hostId: number; inMatch: boolean; countdown: number | null; mode: Mode } = { players: [], hostId: -1, inMatch: false, countdown: null, mode: 'ffa' };
+let lobby: { players: LobbyPlayer[]; hostId: number; inMatch: boolean; countdown: number | null; mode: Mode; bots: number } = { players: [], hostId: -1, inMatch: false, countdown: null, mode: 'ffa', bots: 0 };
 let myTeam = -1;
 let lastCountdown: number | null = null;
 
@@ -100,6 +100,8 @@ function renderLobby(): void {
   for (const [id, m] of [['mode-ffa', 'ffa'], ['mode-2v2', '2v2']] as const) {
     const b = $<HTMLButtonElement>(id); b.setAttribute('aria-pressed', String(lobby.mode === m)); b.disabled = !host || lobby.inMatch || lobby.countdown !== null;
   }
+  $('bots-n').textContent = lobby.bots ? `Ботів: ${lobby.bots}` : 'Без ботів';
+  for (const id of ['bots-minus', 'bots-plus']) $<HTMLButtonElement>(id).disabled = !host || lobby.inMatch || lobby.countdown !== null;
   $('mode-help').textContent = lobby.mode === '2v2' ? `2 на 2: потрібно рівно 4 гравці (зараз ${lobby.players.filter((p) => p.state === 'lobby').length}). Команди випадкові, своїх бити не можна. Перемагає команда, що лишилась.` : 'Усі проти всіх, від 2 до 8 гравців.';
   const rb = $<HTMLButtonElement>('btn-ready'); rb.textContent = me?.ready ? 'Не готовий' : 'Готовий'; rb.disabled = lobby.inMatch;
   const sb = $<HTMLButtonElement>('btn-start'); sb.disabled = lobby.inMatch || lobby.hostId !== myId || lobby.countdown !== null;
@@ -118,6 +120,8 @@ $('login').addEventListener('submit', (e) => {
   sessionStorage.setItem('m303.name', name); joined = true; send({ t: 'join', name }); audio.play('ready'); show('lobby'); renderLobby(); audio.setMusic('lobby');
 });
 $('btn-ready').onclick = () => { audio.unlock(); const me = lobby.players.find((p) => p.id === myId); audio.play('ready'); send({ t: 'ready', v: !me?.ready }); };
+$('bots-minus').onclick = () => { audio.play('ui'); send({ t: 'bots', n: lobby.bots - 1 }); };
+$('bots-plus').onclick = () => { audio.play('ui'); send({ t: 'bots', n: lobby.bots + 1 }); };
 $('mode-ffa').onclick = () => { audio.play('ui'); send({ t: 'mode', mode: 'ffa' }); };
 $('mode-2v2').onclick = () => { audio.play('ui'); send({ t: 'mode', mode: '2v2' }); };
 $('btn-start').onclick = () => { audio.unlock(); send({ t: 'start' }); };

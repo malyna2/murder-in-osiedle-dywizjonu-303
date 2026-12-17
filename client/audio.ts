@@ -142,6 +142,19 @@ export class GameAudio {
       case 'tick': this.tone({ type: 'sine', f0: 1000, dur: 0.06, vol: v(0.15) }); break;
       case 'go': this.tone({ type: 'sawtooth', f0: 440, dur: 0.4, vol: v(0.2) }); this.tone({ type: 'sawtooth', f0: 660, dur: 0.5, vol: v(0.2), delay: 0.1 }); break;
       case 'win': [523, 659, 784, 1047].forEach((f, i) => this.tone({ type: 'triangle', f0: f, dur: 0.5, vol: v(0.25), delay: i * 0.14 })); break;
+      case 'boom': this.noise({ dur: 0.35, type: 'lowpass', f0: 1800, f1: 60, vol: v(0.6), pan }); this.tone({ type: 'sine', f0: 90, f1: 30, dur: 0.35, vol: v(0.5), pan }); break;
+      case 'flash': this.noise({ dur: 0.25, type: 'highpass', f0: 3000, vol: v(0.4), pan }); this.tone({ type: 'sine', f0: 2200, f1: 400, dur: 0.4, vol: v(0.15), pan }); break;
+      case 'pop': this.noise({ dur: 0.15, type: 'bandpass', f0: 1200, f1: 400, vol: v(0.35), pan }); this.tone({ type: 'sine', f0: 600, f1: 200, dur: 0.1, vol: v(0.2), pan }); break;
+      case 'trap': this.tone({ type: 'square', f0: 300, f1: 90, dur: 0.12, vol: v(0.3), pan }); this.noise({ dur: 0.1, type: 'highpass', f0: 3000, vol: v(0.25), pan }); break;
+      case 'slip': this.tone({ type: 'sine', f0: 900, f1: 200, dur: 0.3, vol: v(0.2), pan }); break;
+      case 'locked': this.tone({ type: 'square', f0: 140, dur: 0.06, vol: v(0.2), pan }); this.tone({ type: 'square', f0: 120, dur: 0.08, vol: v(0.2), delay: 0.09, pan }); break;
+      case 'unlock': this.tone({ type: 'triangle', f0: 880, dur: 0.06, vol: v(0.2), pan }); this.tone({ type: 'triangle', f0: 1320, dur: 0.12, vol: v(0.2), delay: 0.07, pan }); break;
+      case 'parry': this.tone({ type: 'triangle', f0: 1500, f1: 900, dur: 0.15, vol: v(0.3), pan }); this.noise({ dur: 0.08, type: 'highpass', f0: 4500, vol: v(0.25), pan }); break;
+      case 'use': this.tone({ type: 'sine', f0: 440, f1: 660, dur: 0.15, vol: v(0.15), pan }); break;
+      case 'blackout': this.tone({ type: 'sawtooth', f0: 220, f1: 40, dur: 0.9, vol: v(0.35) }); this.noise({ dur: 0.5, type: 'lowpass', f0: 800, f1: 60, vol: v(0.3) }); break;
+      case 'pipe': this.tone({ type: 'sawtooth', f0: 70, f1: 50, dur: 1.4, vol: v(0.25) }); this.noise({ dur: 1.2, type: 'bandpass', f0: 600, f1: 300, vol: v(0.2) }); break;
+      case 'stuck': this.tone({ type: 'square', f0: 200, f1: 60, dur: 0.5, vol: v(0.3) }); this.noise({ dur: 0.4, type: 'lowpass', f0: 500, vol: v(0.3) }); break;
+      case 'chime': this.tone({ type: 'sine', f0: 523, dur: 0.8, vol: v(0.12), pan }); this.tone({ type: 'sine', f0: 659, dur: 0.7, vol: v(0.1), delay: 0.12, pan }); break;
       case 'midnight': for (let i = 0; i < 6; i++) this.tone({ type: 'sine', f0: 392, dur: 1.2, vol: v(0.25), delay: i * 0.9 }); break;
     }
   }

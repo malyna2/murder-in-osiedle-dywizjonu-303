@@ -1,3 +1,5 @@
+import { EVENT_DEFS, itemInfo, RARITY_NAMES } from '../shared/content.ts';
+import type { EventKind } from '../shared/content.ts';
 import { CAR_W, CORRIDOR_W, DT, PLAYER_COLORS, ROOM_W, VIEW_W, floorsFor } from '../shared/constants.ts';
 import { freshMove, stepMove } from '../shared/physics.ts';
 import type { MoveState } from '../shared/physics.ts';
@@ -57,7 +59,7 @@ export class ClientGame {
     if (repeat) return;
     if (code === 'Space') this.tapJ = true;
     const map: Record<string, Act> = {
-      KeyE: 'e', KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyQ: 'q', KeyF: 'f', KeyB: 'b', KeyH: 'h',
+      KeyE: 'e', KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyQ: 'q', KeyF: 'f', KeyB: 'b', KeyH: 'h', KeyU: 'u', KeyG: 'g', KeyT: 't', KeyR: 'r',
       KeyZ: 'z', KeyX: 'x', KeyC: 'c', KeyV: 'v',
     };
     if (map[code]) this.pressed.push(map[code]);
@@ -98,7 +100,7 @@ export class ClientGame {
     if (this.lastLoc !== y.loc || !this.latest) {
       this.fx.clear(); this.snaps = []; this.pending = []; this.stepDist.clear();
       this.lastLoc = y.loc;
-      this.me = { x: y.x, z: y.z, vz: y.vz, kb: y.kb, lock: y.lock, stam: y.stam, exh: y.exh, rd: y.rd, f: y.f, loc: y.loc };
+      this.me = { spd: y.spd, x: y.x, z: y.z, vz: y.vz, kb: y.kb, lock: y.lock, stam: y.stam, exh: y.exh, rd: y.rd, f: y.f, loc: y.loc };
       this.elevPos = s.elev.pos; this.prevX = y.x; this.walk.clear();
     }
     this.snaps.push({ s, at: now });
@@ -108,7 +110,8 @@ export class ClientGame {
     const oldX = this.me.x;
     this.me.loc = y.loc;
     this.me.x = y.x; this.me.z = y.z; this.me.vz = y.vz; this.me.kb = y.kb; this.me.lock = y.lock; this.me.f = y.f;
-    this.me.stam = y.stam; this.me.exh = y.exh; this.me.rd = y.rd;
+    this.me.stam = y.stam; this.me.exh = y.exh; this.me.rd = y.rd; this.me.spd = y.spd;
+    this.onEvent(s);
     this.pending = this.pending.filter((p) => p.seq > s.ack);
     if (y.alive) {
       const [mn, mx] = boundsOf(y.loc);
@@ -170,9 +173,31 @@ export class ClientGame {
       case 'elevClose': if (inCar || floor === e.n) a.play('elevClose', 0.8); break;
       case 'elevArrive': if (inCar) fx.addShake(1.5); break;
       case 'btn': a.play('btn', inCar ? 0.9 : 0.2); break;
-      case 'ability': if (e.v === 'santa') a.play('gift', vol * 0.6, pan); else if (e.v === 'midnight') { a.play('midnight', 0.7); this.showBanner('ОПІВНІЧ! Бази слабшають'); } else if (e.v === 'airdrop') { a.play('gift', 0.8); this.showBanner('AIRDROP на даху!'); } break;
+      case 'boom': { const big = e.v === 'petard'; fx.burst(e.x, 6, big ? 26 : 16, e.v === 'flashbang' ? ['#ffffff', '#fff6b0'] : e.v === 'champagne' ? ['#fff8c0', '#ffe070', '#ffffff'] : ['#ffb030', '#ff6020', '#444'], 110, 80, 0.6, 2, 200); a.play(e.v === 'flashbang' ? 'flash' : e.v === 'champagne' ? 'pop' : 'boom', vol, pan); fx.addShake(big ? 5 : 2); break; }
+      case 'trap': a.play(e.v === 'puddle' || e.v === 'peel' ? 'slip' : 'trap', vol, pan); fx.sparkle(e.x, 4, '#9ad8ff'); if (e.v === 'wire') this.showBanner('Розтяжка спрацювала!'); break;
+      case 'locked': a.play('locked', vol, pan); if (mine) this.showBanner('Замкнено: потрібен ключ або ломик'); break;
+      case 'unlock': a.play('unlock', vol, pan); if (mine) this.showBanner(e.v === 'key' ? 'Ключ підійшов!' : e.v === 'elev' ? 'Двері ліфта виламано!' : 'Замок зламано ломиком'); break;
+      case 'parry': a.play('parry', vol, pan); fx.sparks(e.x, e.z, e.f ?? 1, 8); break;
+      case 'use': a.play(e.v === 'trap' ? 'place' : 'use', mine ? 0.7 : vol * 0.5, pan); if (e.v !== 'trap') fx.sparkle(e.x, 10, '#c0ffc0'); break;
+      case 'throw': a.play('swing', vol, pan); break;
+      case 'chime': a.play('chime', 0.5); break;
+      case 'ability': if (e.v === 'lights') { a.play('heal', 0.8); this.showBanner('Світло повернулось!'); } else if (e.v === 'santa') a.play('gift', vol * 0.6, pan); else if (e.v === 'midnight') { a.play('midnight', 0.7); this.showBanner('ОПІВНІЧ! Бази слабшають'); } else if (e.v === 'airdrop') { a.play('gift', 0.8); this.showBanner('AIRDROP на даху!'); } break;
     }
     void s;
+  }
+
+  private lastEv = '';
+  /** Banners and sounds when an event starts, is announced or ends. */
+  private onEvent(s: Snapshot): void {
+    const key = s.ev ? `${s.ev.k}:${s.ev.st}` : '';
+    if (key === this.lastEv) return;
+    const prev = this.lastEv; this.lastEv = key;
+    if (!s.ev) { if (prev.endsWith(':on')) this.showBanner('Подія закінчилась'); return; }
+    const d = EVENT_DEFS[s.ev.k as EventKind]; if (!d) return;
+    if (s.ev.st === 'warn') { this.showBanner(d.warn); this.audio.play(s.ev.k === 'flood' ? 'pipe' : 'tick', 0.6); return; }
+    this.showBanner(d.on);
+    this.audio.play(s.ev.k === 'blackout' ? 'blackout' : s.ev.k === 'stuck' ? 'stuck' : s.ev.k === 'flood' ? 'pipe' : 'midnight', 0.8);
+    this.fx.addShake(s.ev.k === 'stuck' ? 5 : 2);
   }
 
   showBanner(t: string): void { this.banner = t; this.bannerT = 2.5; }
@@ -254,7 +279,7 @@ export class ClientGame {
     const t = y.tgt;
     if (!t) return y.canFort ? '[B] Укріпити базу (1 брухт)' : '';
     switch (t.k) {
-      case 'item': return '[E] Підняти';
+      case 'item': { const i = itemInfo(t.v ?? ''); return `[E] ${i.name} (${RARITY_NAMES[i.rarity].toLowerCase()})${i.hint ? '  ' + i.hint : ''}`; }
       case 'furn': return '[F] Обшукати';
       case 'door': return loc[0] === 'r' ? '[F] Вийти' : '[F] Увійти';
       case 'shaft': return s.elev.state === 'open' && Math.round(s.elev.pos) === Number(loc.slice(1)) ? '[F] Зайти в ліфт' : '[F] Викликати ліфт   [W] вгору  [S] вниз';

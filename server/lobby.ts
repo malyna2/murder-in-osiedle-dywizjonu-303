@@ -1,3 +1,4 @@
+import { BOT_NAMES, MAX_BOTS } from '../shared/content.ts';
 import { CHAT_MAX, MAX_PLAYERS, NAME_MAX, PLAYER_COLORS, START_COUNTDOWN } from '../shared/constants.ts';
 import type { Mode } from '../shared/constants.ts';
 import type { ClientMsg, LobbyPlayer, ServerMsg } from '../shared/protocol.ts';
@@ -17,7 +18,8 @@ export class Lobby {
   private cdTimer: ReturnType<typeof setInterval> | null = null;
   private order = 0;
   private mode: Mode = 'ffa';
-  constructor(private minPlayers = 2, private matchOpts: { prep?: number; seed?: number } = {}) {}
+  private bots = 0;
+  constructor(private minPlayers = 2, private matchOpts: { prep?: number; seed?: number; events?: import('./events.ts').EventOptions } = {}) {}
 
   connect(conn: Conn): void {
     this.clients.set(conn.id, { conn, name: '', color: -1, ready: false, joined: false, inMatch: false, order: this.order++, lastMsg: 0, budget: 60 });
@@ -73,6 +75,10 @@ export class Lobby {
         if (!c.joined || c.inMatch || this.match || this.countdown !== null || c.conn.id !== this.hostId()) return;
         if (msg.mode === 'ffa' || msg.mode === '2v2') { this.mode = msg.mode; for (const o of this.clients.values()) o.ready = false; this.afterChange(); }
         break;
+      case 'bots':
+        if (!c.joined || c.inMatch || this.match || this.countdown !== null || c.conn.id !== this.hostId()) return;
+        this.bots = Math.max(0, Math.min(MAX_BOTS, Math.floor(Number(msg.n) || 0))); this.afterChange();
+        break;
       case 'chat': {
         if (!c.joined) return;
         const text = String(msg.text ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, CHAT_MAX);
@@ -94,6 +100,9 @@ export class Lobby {
   /** Players needed to start: exactly 4 for 2v2. */
   private need(): number { return this.mode === '2v2' ? 4 : this.minPlayers; }
 
+  /** Bots fill the empty seats: up to 7 in free-for-all, up to 4 seats in 2v2. */
+  private botSeats(humans: number): number { return Math.max(0, Math.min(this.bots, (this.mode === '2v2' ? 4 : MAX_PLAYERS) - humans)); }
+
   private waiting(): Client[] {
     return [...this.clients.values()].filter((c) => c.joined && !c.inMatch).sort((a, b) => a.order - b.order);
   }
@@ -101,9 +110,9 @@ export class Lobby {
   private afterChange(): void {
     if (!this.match) {
       const w = this.waiting();
-      const allReady = w.length >= this.need() && w.every((c) => c.ready);
+      const allReady = w.length + this.botSeats(w.length) >= this.need() && w.every((c) => c.ready);
       if (allReady && this.countdown === null) this.beginCountdown();
-      else if (this.countdown !== null && w.length < this.need()) this.cancelCountdown();
+      else if (this.countdown !== null && w.length + this.botSeats(w.length) < this.need()) this.cancelCountdown();
       else if (this.countdown !== null && !allReady && !this.hostForced) this.cancelCountdown();
     }
     this.broadcastLobby();
@@ -113,7 +122,7 @@ export class Lobby {
 
   private beginCountdown(): void {
     if (this.match || this.countdown !== null) return;
-    if (this.waiting().length < this.need()) { const c = this.clients.get(this.hostId()); c?.conn.send({ t: 'err', msg: this.mode === '2v2' ? 'Для 2 на 2 потрібно 4 гравці в лобі.' : 'Замало гравців.' }); return; }
+    if (this.waiting().length + this.botSeats(this.waiting().length) < this.need()) { const c = this.clients.get(this.hostId()); c?.conn.send({ t: 'err', msg: this.mode === '2v2' ? 'Для 2 на 2 потрібно 4 гравці в лобі.' : 'Замало гравців.' }); return; }
     this.hostForced = !this.waiting().every((c) => c.ready);
     this.countdown = START_COUNTDOWN;
     this.broadcastLobby();
@@ -132,14 +141,21 @@ export class Lobby {
 
   private startMatch(): void {
     const w = this.waiting().slice(0, this.mode === '2v2' ? 4 : MAX_PLAYERS);
-    if (w.length < this.need()) { this.broadcastLobby(); return; }
+    const nb = this.botSeats(w.length);
+    if (w.length + nb < this.need()) { this.broadcastLobby(); return; }
     for (const c of w) { c.inMatch = true; c.ready = false; }
     this.match = new Match(
-      w.map((c) => ({ id: c.conn.id, name: c.name, color: c.color, send: (m: ServerMsg) => c.conn.send(m) })),
+      [...w.map((c) => ({ id: c.conn.id, name: c.name, color: c.color, send: (m: ServerMsg) => c.conn.send(m) as void, bot: false })),
+        ...this.botParts(w.map((c) => c.color), nb)],
       { ...this.matchOpts, teams: this.mode === '2v2', onEnd: () => setTimeout(() => this.endMatch(), 0) },
     );
     this.match.start();
     this.broadcastLobby();
+  }
+
+  private botParts(used: number[], n: number): { id: number; name: string; color: number; send: () => void; bot: true }[] {
+    const free = PLAYER_COLORS.map((_, i) => i).filter((i) => !used.includes(i));
+    return Array.from({ length: n }, (_, i) => ({ id: 1000 + i, name: BOT_NAMES[i % BOT_NAMES.length], color: free[i % free.length] ?? i, send: () => {}, bot: true as const }));
   }
 
   private endMatch(): void {
@@ -152,7 +168,7 @@ export class Lobby {
   private broadcastLobby(): void {
     const players: LobbyPlayer[] = [...this.clients.values()].filter((c) => c.joined).sort((a, b) => a.order - b.order)
       .map((c) => ({ id: c.conn.id, name: c.name, color: c.color, ready: c.ready, state: c.inMatch ? 'match' : 'lobby' }));
-    const msg: ServerMsg = { t: 'lobby', players, hostId: this.hostId(), inMatch: !!this.match, countdown: this.countdown, mode: this.mode };
+    const msg: ServerMsg = { t: 'lobby', players, hostId: this.hostId(), inMatch: !!this.match, countdown: this.countdown, mode: this.mode, bots: this.bots };
     for (const c of this.clients.values()) c.conn.send(msg);
   }
 
