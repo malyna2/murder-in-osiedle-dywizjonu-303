@@ -545,6 +545,44 @@ def char_gingerman_with_cane():
     return im
 
 
+def xmas_tree(img, x, y):
+    """Decorated fir tree, (x, y) = bottom-left of the pot."""
+    rect(img, x + 12, y - 8, 6, 8, C["wood_d"])                  # trunk/pot
+    rect(img, x + 10, y - 6, 10, 6, C["red_d"])
+    for i, (w, h) in enumerate([(30, 12), (24, 11), (18, 10), (12, 9)]):
+        top = y - 8 - 10 * (i + 1) - 2
+        for r in range(h):
+            ww = max(2, int(w * (r + 1) / h))
+            rect(img, x + 15 - ww // 2, top + r, ww, 1, C["green"] if r % 3 else C["green_d"])
+    star_y = y - 8 - 42 - 6
+    rect(img, x + 14, star_y, 3, 3, C["gold"]); px(img, x + 15, star_y - 1, C["gold"])
+    rnd = random.Random(3)
+    cols = [C["red"], C["gold"], (90, 160, 240, 255), C["white"], C["pink"]]
+    for _ in range(16):
+        yy = rnd.randrange(star_y + 6, y - 10)
+        span = int(30 * (yy - star_y) / (y - 8 - star_y)) // 2
+        px(img, x + 15 + rnd.randint(-span + 1, max(-span + 1, span - 1)), yy, rnd.choice(cols))
+
+
+def xmas_window(img, x, y, w, h):
+    rect(img, x - 2, y - 2, w + 4, h + 4, C["white"])
+    rect(img, x, y, w, h, (30, 40, 80, 255))
+    rnd = random.Random(11)
+    for _ in range(w * h // 18):
+        px(img, x + rnd.randrange(w), y + rnd.randrange(h), C["white"])
+    rect(img, x, y + h - 3, w, 3, C["white"])                    # snow on sill
+    rect(img, x + w // 2, y, 1, h, C["white"]); rect(img, x, y + h // 2, w, 1, C["white"])
+    for cx, cy in ((x, y), (x + w - 1, y)):                       # frost corners
+        for i in range(4):
+            px(img, cx + (i if cx == x else -i), cy + 3 - i, C["snow_sh"])
+
+
+def stocking(img, x, y, col):
+    rect(img, x, y, 4, 2, C["white"])
+    rect(img, x, y + 2, 4, 6, col)
+    rect(img, x + 2, y + 6, 3, 2, col)
+
+
 def scene_room():
     W, H = 220, 120
     im = Image.new("RGBA", (W, H), (16, 14, 20, 255))
@@ -568,10 +606,18 @@ def scene_room():
     rect(im, 153, 23, 15, 70, C["wood"]); rect(im, 172, 23, 15, 70, C["wood"])
     px(im, 167, 56, C["gold"]); px(im, 173, 56, C["gold"])
     # fridge + TV
-    rect(im, 8, 26, 30, 70, C["white"]); rect(im, 8, 50, 30, 1, C["snow_sh"])
-    rect(im, 34, 34, 2, 10, C["metal_d"])
-    rect(im, 196, 64, 20, 32, C["wood_d"])
-    rect(im, 198, 48, 18, 16, C["black"]); rect(im, 200, 50, 14, 12, (80, 120, 150, 255))
+    rect(im, 8, 30, 30, 66, C["white"]); rect(im, 8, 52, 30, 1, C["snow_sh"])
+    rect(im, 34, 38, 2, 10, C["metal_d"])
+    # --- christmas decoration (applies to every room) ---
+    xmas_window(im, 12, 6, 22, 16)
+    garland(im, 0, W, 1)
+    garland(im, 60, 131, 19)                                     # tinsel on the carpet
+    for i, sx in enumerate((154, 164, 174)):
+        stocking(im, sx, 60, (C["red"], C["green"], C["red"])[i])
+    xmas_tree(im, 186, 96)
+    for i in range(4):                                           # mandarins on the fridge
+        rect(im, 12 + i * 5, 26 + (i % 2) * 0, 4, 4, C["orange"])
+    stamp(im, item_gift(), 196, 86)
     # loot on the floor
     stamp(im, item_scrap(), 120, 100)
     stamp(im, item_gift(), 40, 98)
@@ -581,7 +627,7 @@ def scene_room():
     d.rectangle([600, 40, 760, 60], fill=(0, 0, 0))
     d.rectangle([604, 44, 604 + 100, 56], fill=(120, 220, 120))
     label(big, "Обшукуємо шафу…", (680, 66), 24, anchor="ma")
-    label(big, "КВАРТИРА 2", (20, 20), 30)
+    label(big, "КВАРТИРА 2", (170, 24), 30)
     label(big, "[E] Вийти в коридор", (20, 420), 24, fill=(255, 240, 150))
     return big
 
