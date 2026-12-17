@@ -1,4 +1,4 @@
-# Lviv Passat Race: вимоги до гри (v0.1)
+# Murder in osidle dyvizionu 303: вимоги до гри (v0.1)
 
 Статус: чернетка для обговорення. Числа (ХП, урон, таймери) є стартовими значеннями для балансу, їх будемо крутити на плейтестах. Пункти з позначкою **[?]** є відкритими питаннями.
 
@@ -22,7 +22,7 @@
 - The Escapists: пропорції персонажів, обшук меблів ([Steam](https://store.steampowered.com/app/298630/))
 - Terraria / Duck Game: 2D-бій і стрільба ([Terraria](https://store.steampowered.com/app/105600/), [Duck Game](https://store.steampowered.com/app/312530/))
 - Minecraft Bedwars: база, укріплення, правило «нема бази = нема респавну»
-- Passat Game: загальний дух і назва
+- Lviv Passat Race (попередня гра Андрія): загальний дух, підхід і стиль
 
 ---
 

@@ -1,4 +1,4 @@
-"""Generate pixel-art concept prerenders for Lviv Passat Race.
+"""Generate pixel-art concept prerenders for Murder in osidle dyvizionu 303.
 
 Everything is drawn procedurally at native (low) resolution and upscaled with
 nearest-neighbour, so the output stays crisp pixel art.
@@ -502,7 +502,7 @@ def scene_building():
     for i, fn in enumerate((char_santa, char_ginger)):
         spr = outlined(fn())
         big.alpha_composite(up(spr, 1), ((bx + 8 + i * 9) * 3, (cy + 4) * 3))
-    label(big, "LVIV PASSAT RACE", (big.width // 2, 6), 34, fill=(255, 220, 120), anchor="ma")
+    label(big, "MURDER IN OSIDLE DYVIZIONU 303", (big.width // 2, 8), 28, fill=(255, 220, 120), anchor="ma")
     for f in range(floors):
         label(big, str(floors - f), ((bx + W + 8) * 3, (40 + f * FH + 10) * 3), 30)
     return big
