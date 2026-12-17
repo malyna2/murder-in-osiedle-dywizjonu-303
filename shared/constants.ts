@@ -78,9 +78,9 @@ export interface WeaponDef {
   ammo?: boolean;
 }
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
-  fist: { name: 'Кулак', melee: true, dmg: 7, cd: 0.35, reach: 12, kb: 90, plate: 1, core: 2 },
-  sledge: { name: 'Кувалда', melee: true, dmg: 22, cd: 0.9, reach: 18, kb: 210, plate: 30, core: 25 },
-  cane: { name: 'Цукерка-палиця', melee: true, dmg: 12, cd: 0.45, reach: 17, kb: 120, plate: 22, core: 20 },
+  fist: { name: 'Кулак', melee: true, dmg: 7, cd: 0.35, reach: 16, kb: 90, plate: 1, core: 2 },
+  sledge: { name: 'Кувалда', melee: true, dmg: 22, cd: 0.9, reach: 20, kb: 210, plate: 30, core: 25 },
+  cane: { name: 'Цукерка-палиця', melee: true, dmg: 12, cd: 0.45, reach: 19, kb: 120, plate: 22, core: 20 },
   pistol: { name: 'Пістолет', melee: false, dmg: 18, cd: 0.4, reach: 0, kb: 70, plate: 2, core: 1, speed: 420, range: 360, ammo: true },
   snowball: { name: 'Сніжки', melee: false, dmg: 5, cd: 0.22, reach: 0, kb: 40, plate: 0, core: 0, speed: 230, range: 220 },
 };

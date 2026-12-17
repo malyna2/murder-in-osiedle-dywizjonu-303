@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "dev": "node scripts/build.mjs && node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "pretest": "node scripts/build.mjs",
     "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,8 @@ import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { Lobby } from './lobby.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const PUBLIC = resolve(process.env.PUBLIC_DIR ?? join(here, 'public'));
+// bundled: dist/server.js + dist/public; from source (tsx): server/ + ../dist/public
+const PUBLIC = resolve(process.env.PUBLIC_DIR ?? (existsSync(join(here, 'public')) ? join(here, 'public') : join(here, '..', 'dist', 'public')));
 const PORT = Number(process.env.PORT ?? 3000);
 const MIN_PLAYERS = Number(process.env.MIN_PLAYERS ?? 2);
 const PREP = process.env.PREP_TIME ? Number(process.env.PREP_TIME) : undefined;
