@@ -22,6 +22,12 @@ npm test             # збірка + автотести (фізика, ліфт
 npm run typecheck
 ```
 
+## Деплой (Azure)
+
+Кожен push у `main` проганяє typecheck і тести та деплоїть гру в Azure App Service (Linux, Node 24): `.github/workflows/deploy.yml`. Адреса: https://murder-osiedle-303.azurewebsites.net
+
+Ресурси: група `murder-osiedle-rg`, застосунок `murder-osiedle-303` з увімкненими WebSockets і командою запуску `node dist/server.js`. GitHub входить в Azure через OIDC; секрети репозиторію `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
+
 ## Керування
 
 | Дія | Клавіша |
