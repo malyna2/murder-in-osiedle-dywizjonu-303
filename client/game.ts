@@ -15,7 +15,7 @@ const boundsOf = (loc: string): [number, number] => (loc[0] === 'c' ? [12, CORRI
 
 /** Client-side game state: interpolation of other entities, prediction of our own movement, effects and sounds. */
 export class ClientGame {
-  roster = new Map<number, { name: string; color: number; floor: number }>();
+  roster = new Map<number, { name: string; color: number; floor: number; team: number }>();
   meId = 0;
   snaps: Stamped[] = [];
   latest: Snapshot | null = null;
@@ -28,6 +28,9 @@ export class ClientGame {
   pending: Pending[] = [];
   me: MoveState & { f: 1 | -1; loc: string } = { ...freshMove(), f: 1, loc: '' };
   floors = 3;
+  private prevX = 0; // our x one 30 Hz tick ago: the picture is interpolated between ticks so walking is smooth at any frame rate
+  private frameDt = 1 / 60;
+  private walk = new Map<number, { x: number; phase: number; speed: number }>();
   elevPos = 1;
   private acc = 0; private time = 0;
   private lastLoc = '';
@@ -43,7 +46,7 @@ export class ClientGame {
 
   constructor(public audio: GameAudio, roster: RosterEntry[], meId: number) {
     this.meId = meId;
-    for (const r of roster) this.roster.set(r.id, { name: r.name, color: r.color, floor: r.floor });
+    for (const r of roster) this.roster.set(r.id, { name: r.name, color: r.color, floor: r.floor, team: r.team });
     this.floors = floorsFor(roster.length);
   }
 
@@ -76,6 +79,7 @@ export class ClientGame {
     this.send({ t: 'in', seq, l: h.l, r: h.r, s: h.s, a: h.a, acts });
     if (this.latest.you.alive) {
       const [mn, mx] = boundsOf(this.me.loc);
+      this.prevX = this.me.x;
       stepMove(this.me, h, mn, mx);
       if (h.r && !h.l && this.me.lock <= 0) this.me.f = 1; else if (h.l && !h.r && this.me.lock <= 0) this.me.f = -1;
       this.pending.push({ seq, l: h.l, r: h.r, s: h.s });
@@ -91,12 +95,13 @@ export class ClientGame {
       this.fx.clear(); this.snaps = []; this.pending = []; this.stepDist.clear();
       this.lastLoc = y.loc;
       this.me = { x: y.x, z: y.z, vz: y.vz, kb: y.kb, lock: y.lock, stam: y.stam, exh: y.exh, rd: y.rd, f: y.f, loc: y.loc };
-      this.elevPos = s.elev.pos;
+      this.elevPos = s.elev.pos; this.prevX = y.x; this.walk.clear();
     }
     this.snaps.push({ s, at: now });
     if (this.snaps.length > 12) this.snaps.shift();
     this.latest = s;
-    // reconcile own movement
+    // reconcile own movement (the interpolation start moves with the correction, so there is no visible jump)
+    const oldX = this.me.x;
     this.me.loc = y.loc;
     this.me.x = y.x; this.me.z = y.z; this.me.vz = y.vz; this.me.kb = y.kb; this.me.lock = y.lock; this.me.f = y.f;
     this.me.stam = y.stam; this.me.exh = y.exh; this.me.rd = y.rd;
@@ -105,6 +110,7 @@ export class ClientGame {
       const [mn, mx] = boundsOf(y.loc);
       for (const p of this.pending) stepMove(this.me, p, mn, mx);
     }
+    this.prevX += this.me.x - oldX;
     for (const e of s.fx) this.handleFx(e, s);
     if (this.prevAlive && !y.alive) { this.fx.addShake(5); }
     this.prevAlive = y.alive;
@@ -169,7 +175,7 @@ export class ClientGame {
 
   // ---------- frame ----------
   update(dt: number, nowMs: number): void {
-    this.time += dt;
+    this.time += dt; this.frameDt = dt;
     this.acc += Math.min(dt, 0.25);
     while (this.acc >= DT) { this.inputTick(); this.acc -= DT; }
     this.fx.update(dt);
@@ -200,11 +206,16 @@ export class ClientGame {
       const mine = p.id === this.meId && latest.you.alive;
       const r = this.roster.get(p.id);
       const prev = this.stepDist.get(p.id);
-      const x = mine ? this.me.x : px;
-      const moving = !!prev && Math.abs(prev.x - x) > 0.05;
+      const x = mine ? this.visX() : px;
+      // smoothed speed and walked distance drive the walking animation, so it never flickers on and off
+      const w = this.walk.get(p.id) ?? { x, phase: 0, speed: 0 };
+      const inst = Math.abs(x - w.x) / Math.max(0.001, this.frameDt);
+      w.speed += (Math.min(160, inst) - w.speed) * 0.25; w.phase += Math.abs(x - w.x); w.x = x; this.walk.set(p.id, w);
+      const moving = w.speed > 6;
       const dp: DrawPlayer = {
         ...p, x, z: mine ? this.me.z : pz, f: mine ? this.me.f : p.f,
         name: r?.name ?? '?', color: r?.color ?? 0, swingT: this.swing.get(p.id) ?? 0, hurtT: this.hurt.get(p.id) ?? 0, moving,
+        phase: w.phase, speed: w.speed, team: r?.team ?? -1,
       };
       // footsteps by distance walked on the ground
       const st = prev ?? { x, d: 0 };
@@ -218,27 +229,32 @@ export class ClientGame {
     return { players, pets, bullets, items };
   }
 
+  private visX(): number {
+    const k = Math.min(1, Math.max(0, this.acc / DT));
+    return this.prevX + (this.me.x - this.prevX) * k;
+  }
+
   private cameraX(): number {
     const s = this.latest!;
     const loc = s.view.loc;
     if (loc[0] === 'e') return 0;
     const width = loc[0] === 'c' ? CORRIDOR_W : ROOM_W;
-    const fx = s.view.spec === null && s.you.alive ? this.me.x : s.view.x;
+    const fx = s.view.spec === null && s.you.alive ? this.visX() : s.view.x;
     return Math.round(Math.min(width - VIEW_W, Math.max(0, fx - VIEW_W / 2)) * 2) / 2;
   }
 
   private hint(): string {
     const s = this.latest!; const y = s.you; if (!y.alive) return '';
     const loc = s.view.loc;
-    if (loc[0] === 'e') return s.elev.state === 'open' ? '[W] / [S] Вийти з ліфта' : 'Цифри 1–9: обери поверх';
+    if (loc[0] === 'e') return s.elev.state === 'open' ? '[Пробіл] Вийти з ліфта' : 'Цифри 1–9: обери поверх';
     const t = y.tgt;
     if (!t) return '';
     switch (t.k) {
       case 'item': return '[E] Підняти';
       case 'furn': return '[Пробіл] Обшукати';
       case 'base': return y.base.has ? '[Пробіл] Укріпити (1 брухт)' : '[Пробіл] Поставити базу';
-      case 'door': return loc[0] === 'r' ? '[S] Вийти' : '[W] Увійти';
-      case 'shaft': return s.elev.state === 'open' && Math.round(s.elev.pos) === Number(loc.slice(1)) ? '[W] / [S] Зайти в ліфт' : '[W] Викликати вгору   [S] Викликати вниз';
+      case 'door': return loc[0] === 'r' ? '[Пробіл] Вийти' : '[Пробіл] Увійти';
+      case 'shaft': return s.elev.state === 'open' && Math.round(s.elev.pos) === Number(loc.slice(1)) ? '[Пробіл] Зайти в ліфт' : '[Пробіл] Викликати ліфт   [W] вгору  [S] вниз';
     }
     return '';
   }

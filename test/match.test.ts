@@ -266,3 +266,47 @@ test('picking up 2 pieces of one set activates it; armor reduces damage', () => 
   m.damagePlayer(a, 20, null, 0);
   assert.equal(a.hp, 100 - 16);
 });
+
+test('Space opens doors and works the elevator too', () => {
+  const { m, press, idle } = setup(2, 0);
+  const a = m.players.get(1)!;
+  a.loc = { t: 'c', f: a.floor, r: 0 }; a.x = DOOR_XS[1];
+  press(1, [], { a: true }); press(1);
+  assert.equal(a.loc.t, 'r');
+  press(1, [], { a: true }); press(1);
+  assert.equal(a.loc.t, 'c');
+  a.x = 30; a.loc = { t: 'c', f: 1, r: 0 };
+  press(1, [], { a: true }); press(1); idle(5);
+  assert.equal(m.elev.state, 'open');
+  press(1, [], { a: true }); press(1);
+  assert.equal(a.loc.t, 'e');
+});
+
+test('doors are close together on a floor', () => {
+  const gaps = DOOR_XS.slice(1).map((x, i) => x - DOOR_XS[i]);
+  assert.ok(gaps.every((g) => g <= 180));
+});
+
+test('2v2: four players, two teams, no friendly fire, the match ends when one team is left', () => {
+  const inbox: ServerMsg[][] = [];
+  const box: { ended: { winner: number | null; results: ResultEntry[] } | null } = { ended: null };
+  const parts = [1, 2, 3, 4].map((id, i) => ({ id, name: `P${id}`, color: i, send: (m: ServerMsg) => { (inbox[i] ??= []).push(m); } }));
+  const m = new Match(parts, { seed: 7, prep: 0, teams: true, onEnd: (winner, results) => { box.ended = { winner, results }; } });
+  const ps = [...m.players.values()];
+  assert.equal(ps.filter((p) => p.team === 0).length, 2);
+  assert.equal(ps.filter((p) => p.team === 1).length, 2);
+  const start = inbox[0].find((x) => x.t === 'start');
+  assert.ok(start && start.t === 'start' && start.roster.every((r) => r.team === 0 || r.team === 1));
+  const a = ps.find((p) => p.team === 0)!; const mate = ps.find((p) => p.team === 0 && p !== a)!;
+  const foes = ps.filter((p) => p.team === 1);
+  m.damagePlayer(mate, 30, a, 0);
+  assert.equal(mate.hp, 100, 'no friendly fire');
+  m.damagePlayer(foes[0], 30, a, 0);
+  assert.ok(foes[0].hp < 100);
+  // both enemies lose their bases and die: team 0 wins together
+  for (const f of foes) { f.hp = 1; m.damagePlayer(f, 50, a, 0); }
+  m.step();
+  assert.ok(box.ended, 'match ended');
+  const winners = box.ended!.results.filter((r) => r.place === 1).map((r) => r.id).sort();
+  assert.deepEqual(winners, [a.id, mate.id].sort());
+});

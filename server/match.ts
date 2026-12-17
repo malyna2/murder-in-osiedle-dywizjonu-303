@@ -29,11 +29,11 @@ interface Furn { x: number; t: string; readyAt: number; busy: boolean }
 interface Bullet { id: number; loc: string; x: number; z: number; d: 1 | -1; w: WeaponId; owner: number; dist: number }
 
 export interface Participant { id: number; name: string; color: number; send: (m: ServerMsg) => void }
-export interface MatchOptions { seed?: number; prep?: number; onEnd?: (winner: number | null, results: ResultEntry[]) => void }
+export interface MatchOptions { seed?: number; prep?: number; teams?: boolean; onEnd?: (winner: number | null, results: ResultEntry[]) => void }
 
 class P {
   loc: Loc; x = 0; z = 0; vz = 0; kb = 0; lock = 0; face: 1 | -1 = 1;
-  stam = STAM_MAX; exh = false; rd = 0; prevA = false;
+  stam = STAM_MAX; exh = false; rd = 0; prevA = false; team = -1;
   hp = MAX_HP; alive = true; eliminated = false; respawnAt = 0; connected = true;
   scrap = 0; ammo = 0; bandage = 0; medkit = 0; mandarin = 0;
   weapons = new Set<WeaponId>(['fist']); cur: WeaponId = 'fist';
@@ -97,6 +97,7 @@ export class Match {
       pl.x = 300 + this.rng() * 700;
       this.players.set(p.id, pl);
     });
+    if (opts.teams) [...this.shuffle([...this.players.values()])].forEach((pl, i) => { pl.team = i % 2; });
     this.startCount = this.players.size;
     this.nextAirdrop = (opts.prep ?? PREP_TIME) + 20;
     this.elev.onEvent = (e, f) => {
@@ -104,7 +105,7 @@ export class Match {
       this.fx('*', { k, x: 0, z: 0, n: f });
     };
     this.populate();
-    const roster: RosterEntry[] = [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, floor: p.floor }));
+    const roster: RosterEntry[] = [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, floor: p.floor, team: p.team }));
     for (const p of this.players.values()) p.send({ t: 'start', roster, you: p.id });
   }
 
@@ -164,6 +165,9 @@ export class Match {
   }
 
   private fx(loc: string, e: FxEvent): void { this.events.push({ ...e, loc }); }
+
+  /** In 2v2 teammates never hurt each other or each other's bases. */
+  private allied(a: P | undefined | null, b: P | undefined | null): boolean { return !!a && !!b && a !== b && a.team >= 0 && a.team === b.team; }
 
   // ---------- public API ----------
   start(intervalMs = 1000 / 30): void {
@@ -253,6 +257,8 @@ export class Match {
     const free = p.healT <= 0 && p.searchT <= 0 && p.lock <= 0.0001;
     if (p.curWeapon() === 'fist' && this.handUse(p, false)) {
       if (pressed && free) this.handUse(p, true);
+    } else if (pressed && free && this.doorAt(p) && this.vertical(p, 'any')) {
+      p.atkCd = 0.4; // Space also opens doors, so the same press must not swing the weapon
     } else if (p.held.a && p.atkCd <= 0 && free && this.prepLeft <= 0) this.attack(p);
   }
 
@@ -301,7 +307,16 @@ export class Match {
   }
 
   /** W goes up, S goes down: through doors, in and out of the elevator, and calls the car. */
-  private vertical(p: P, dir: 'up' | 'down'): void {
+  /** Is there a door, shaft or elevator exit under the player? (Space uses it too.) */
+  private doorAt(p: P): boolean {
+    const l = p.loc;
+    if (l.t === 'c') return p.x < SHAFT_W + 6 || (l.f !== this.roof && DOOR_XS.some((dx) => Math.abs(dx - p.x) < DOOR_HW + 6));
+    if (l.t === 'r') return Math.abs(p.x - ROOM_DOOR_X) < ROOM_DOOR_HW + 6;
+    return this.elev.doorsOpen;
+  }
+
+  /** W goes up, S goes down, Space (any) does the sensible thing: through doors, in and out of the elevator, calls the car. */
+  private vertical(p: P, dir: 'up' | 'down' | 'any'): boolean {
     const l = p.loc;
     if (l.t === 'c') {
       if (p.x < SHAFT_W + 6) {
@@ -309,24 +324,26 @@ export class Match {
           p.loc = { t: 'e', f: 0, r: 0 }; p.x = 30 + this.rng() * 100; p.z = 0; p.vz = 0; p.kb = 0;
           this.fx(`c${l.f}`, { k: 'door', x: 20, z: 0, id: p.id, v: 'elev' });
         } else this.elev.call(l.f, dir);
-        return;
+        return true;
       }
-      if (dir !== 'up' || l.f === this.roof) return;
+      if (dir === 'down' || l.f === this.roof) return false;
       const di = DOOR_XS.findIndex((dx) => Math.abs(dx - p.x) < DOOR_HW + 6);
-      if (di >= 0) {
-        this.fx(`c${l.f}`, { k: 'door', x: DOOR_XS[di], z: 0, id: p.id, v: 'open' });
-        p.loc = { t: 'r', f: l.f, r: di }; p.x = ROOM_DOOR_X; p.z = 0; p.vz = 0; p.kb = 0;
-      }
-    } else if (l.t === 'r') {
-      if (dir === 'down' && Math.abs(p.x - ROOM_DOOR_X) < ROOM_DOOR_HW + 6) {
-        p.loc = corridor(l.f); p.x = DOOR_XS[l.r]; p.z = 0; p.vz = 0; p.kb = 0;
-        this.fx(locKey(p.loc), { k: 'door', x: p.x, z: 0, id: p.id, v: 'close' });
-      }
-    } else if (this.elev.doorsOpen) {
-      const f = this.elev.floor;
-      p.loc = corridor(f); p.x = 24 + this.rng() * 20; p.z = 0; p.vz = 0; p.kb = 0;
-      this.fx(locKey(p.loc), { k: 'door', x: 20, z: 0, id: p.id, v: 'exit' });
+      if (di < 0) return false;
+      this.fx(`c${l.f}`, { k: 'door', x: DOOR_XS[di], z: 0, id: p.id, v: 'open' });
+      p.loc = { t: 'r', f: l.f, r: di }; p.x = ROOM_DOOR_X; p.z = 0; p.vz = 0; p.kb = 0;
+      return true;
     }
+    if (l.t === 'r') {
+      if (dir === 'up' || Math.abs(p.x - ROOM_DOOR_X) >= ROOM_DOOR_HW + 6) return false;
+      p.loc = corridor(l.f); p.x = DOOR_XS[l.r]; p.z = 0; p.vz = 0; p.kb = 0;
+      this.fx(locKey(p.loc), { k: 'door', x: p.x, z: 0, id: p.id, v: 'close' });
+      return true;
+    }
+    if (!this.elev.doorsOpen) return false;
+    const f = this.elev.floor;
+    p.loc = corridor(f); p.x = 24 + this.rng() * 20; p.z = 0; p.vz = 0; p.kb = 0;
+    this.fx(locKey(p.loc), { k: 'door', x: 20, z: 0, id: p.id, v: 'exit' });
+    return true;
   }
 
   private hasLostBase(p: P): boolean { return p.place > 0; }
@@ -472,14 +489,14 @@ export class Match {
     const lo = Math.min(a, b), hi = Math.max(a, b);
     let hitSomething = false;
     for (const t of this.players.values()) {
-      if (t === p || !t.alive || locKey(t.loc) !== lk) continue;
+      if (t === p || this.allied(p, t) || !t.alive || locKey(t.loc) !== lk) continue;
       if (t.x + PLAYER_HW < lo || t.x - PLAYER_HW > hi || Math.abs(t.z - p.z) > 18) continue;
       this.damagePlayer(t, w.dmg, p, p.face * w.kb, wid);
       hitSomething = true;
     }
     for (const o of this.players.values()) {
       const pet = o.pet;
-      if (!pet || o === p || locKey(o.loc) !== lk) continue;
+      if (!pet || o === p || this.allied(p, o) || locKey(o.loc) !== lk) continue;
       if (pet.x + 6 < lo || pet.x - 6 > hi || Math.abs(pet.z - p.z) > 16) continue;
       this.damagePet(o, w.dmg, p.face * w.kb * 0.5);
       hitSomething = true;
@@ -491,7 +508,7 @@ export class Match {
   private meleeBase(p: P, w: (typeof WEAPONS)[WeaponId], lo: number, hi: number): void {
     const lk = locKey(p.loc);
     for (const b of this.bases.values()) {
-      if (b.lk !== lk || b.owner === p.id || b.x + CORE_HW < lo || b.x - CORE_HW > hi) continue;
+      if (b.lk !== lk || b.owner === p.id || this.allied(p, this.players.get(b.owner)) || b.x + CORE_HW < lo || b.x - CORE_HW > hi) continue;
       if (w.core > 0) this.damageCore(b, w.core, p);
       else this.fx(lk, { k: 'metal', x: b.x, z: 14, id: p.id, n: 0 });
     }
@@ -518,7 +535,7 @@ export class Match {
   }
 
   damagePlayer(t: P, dmg: number, by: P | null, kb: number, w?: WeaponId): void {
-    if (!t.alive || this.ended || !this.startedFight()) return;
+    if (!t.alive || this.ended || !this.startedFight() || this.allied(by, t)) return;
     const real = Math.max(1, Math.round(dmg * (1 - t.armor * ARMOR_PER_PIECE)));
     t.hp -= real;
     t.kb += kb;
@@ -617,18 +634,18 @@ export class Match {
       const [mn, mx] = loc[0] === 'c' ? [8, CORRIDOR_W - 8] : loc[0] === 'r' ? [8, ROOM_W - 8] : [10, CAR_W - 10];
       if (x1 < mn) consider(mn, 'wall', () => {}); else if (x1 > mx) consider(mx, 'wall', () => {});
       for (const t of this.players.values()) {
-        if (t.id === b.owner || !t.alive || locKey(t.loc) !== loc) continue;
+        if (t.id === b.owner || this.allied(this.players.get(b.owner), t) || !t.alive || locKey(t.loc) !== loc) continue;
         if (t.x + PLAYER_HW < lo || t.x - PLAYER_HW > hi || b.z < t.z || b.z > t.z + PLAYER_H) continue;
         consider(t.x, 'p', () => { tp = t; });
       }
       for (const o of this.players.values()) {
         const pet = o.pet;
-        if (!pet || o.id === b.owner || locKey(o.loc) !== loc) continue;
+        if (!pet || o.id === b.owner || this.allied(this.players.get(b.owner), o) || locKey(o.loc) !== loc) continue;
         if (pet.x + 6 < lo || pet.x - 6 > hi || b.z > pet.z + 14) continue;
         consider(pet.x, 'pet', () => { tp = o; });
       }
       for (const base of this.bases.values()) {
-        if (base.lk !== loc || base.owner === b.owner) continue;
+        if (base.lk !== loc || base.owner === b.owner || this.allied(this.players.get(b.owner), this.players.get(base.owner))) continue;
         if (base.x + CORE_HW >= lo && base.x - CORE_HW <= hi && b.z < 26) consider(b.d === 1 ? base.x - CORE_HW : base.x + CORE_HW, 'core', () => { tb = base; });
       }
       b.dist += sp;
@@ -660,7 +677,7 @@ export class Match {
       if (pet.z === 0 && Math.abs(pet.x - p.x) > 400) pet.x = p.x;
       let target: P | null = null; let bd = 140;
       for (const t of this.players.values()) {
-        if (t === p || !t.alive || locKey(t.loc) !== lk) continue;
+        if (t === p || this.allied(p, t) || !t.alive || locKey(t.loc) !== lk) continue;
         const d = Math.abs(t.x - pet.x);
         if (d < bd) { bd = d; target = t; }
       }
@@ -763,7 +780,10 @@ export class Match {
   private checkWin(): void {
     if (this.ended || this.startCount < 2) return;
     const alive = [...this.players.values()].filter((p) => !p.eliminated);
-    if (alive.length > 1) return;
+    if (alive.length > 1) {
+      // 2v2: the match ends when only one team has players left
+      if (!(alive[0].team >= 0 && alive.every((p) => p.team === alive[0].team))) return;
+    }
     this.finish(alive[0]?.id ?? null);
   }
 
@@ -771,12 +791,14 @@ export class Match {
     this.ended = true;
     this.stop();
     const total = this.players.size;
+    const wt = winner !== null ? this.players.get(winner)?.team ?? -1 : -1;
     const results: ResultEntry[] = [...this.players.values()].map((p) => {
       let place = 1;
-      if (p.id !== winner) { const idx = this.outOrder.indexOf(p.id); place = total - (idx < 0 ? 0 : idx); }
-      return { id: p.id, name: p.name, color: p.color, place, kills: p.kills, bases: p.bases };
+      const wins = p.id === winner || (wt >= 0 && p.team === wt);
+      if (!wins) { const idx = this.outOrder.indexOf(p.id); place = total - (idx < 0 ? 0 : idx); if (wt >= 0) place = Math.max(3, place); }
+      return { id: p.id, name: p.name, color: p.color, place, kills: p.kills, bases: p.bases, team: p.team };
     }).sort((a, b) => a.place - b.place);
-    const msg: ServerMsg = { t: 'end', winner, results };
+    const msg: ServerMsg = { t: 'end', winner, team: wt, results };
     for (const p of this.players.values()) if (p.connected) p.send(msg);
     this.opts.onEnd?.(winner, results);
   }
